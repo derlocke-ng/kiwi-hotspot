@@ -21,7 +21,12 @@ open("/tun", "w").write(d.TUN)
 PY
 TUN="$(cat /tun)"
 /hev /hev.yml > /out/hev.log 2>&1 &
+HEV=$!
 for _ in $(seq 50); do [ -e "/sys/class/net/$TUN" ] && break; sleep 0.1; done
+if [ ! -e "/sys/class/net/$TUN" ]; then
+    kill -0 "$HEV" 2>/dev/null || { wait "$HEV"; echo "tunnel program exited with $?" >> /out/hev.log; }
+    ls -l /dev/net/tun /hev >> /out/hev.log 2>&1
+fi
 ip link set "$TUN" up
 ip route replace default dev "$TUN" table 177
 ip rule add iif "$AP" lookup 177 pref 177
