@@ -1,0 +1,212 @@
+"""The main window: the hotspot, its exit, and who is connected.
+
+What is the kit's and what is the app's:
+  kit   header bar, menu, About, Preferences (Appearance, Window), window
+        size, settings file
+  app   the hotspot page; starting and stopping go through core.hotspot, the
+        same as the command
+"""
+
+from __future__ import annotations
+
+from gi.repository import Adw, GLib, Gtk
+
+from .. import INFO
+from ..core import daemon, exits, hotspot
+from ..kit import geometry, header, worker
+from ..kit.prefs import Preferences
+from ..kit.settings import Store
+
+DEFAULTS = {"ssid": "", "band": "bg", "exit": "", "device": ""}
+BANDS = [
+    ("bg", "2.4 GHz — reaches further, every device knows it"),
+    ("a", "5 GHz — faster, shorter range"),
+]
+REFRESH_SECONDS = 5
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, **kwargs) -> None:
+        super().__init__(title=INFO.name, **kwargs)
+        self.store = Store(INFO, DEFAULTS)
+        geometry.restore(self, INFO)
+        self._exits: list[exits.Exit] = []
+        self._busy = False
+
+        self.header = header.build(
+            self, INFO, on_refresh=self.refresh, on_preferences=self.open_preferences
+        )
+
+        page = Adw.PreferencesPage()
+        self.banner = Adw.Banner()
+
+        state = Adw.PreferencesGroup()
+        self.state_row = Adw.ActionRow(title="Hotspot", subtitle="…")
+        self.state_row.add_prefix(Gtk.Image(icon_name="network-wireless-hotspot-symbolic"))
+        self.toggle = Gtk.Button(label="Start", valign=Gtk.Align.CENTER)
+        self.toggle.add_css_class("suggested-action")
+        self.toggle.connect("clicked", lambda *_a: self.on_toggle())
+        self.state_row.add_suffix(self.toggle)
+        state.add(self.state_row)
+        page.add(state)
+
+        net = Adw.PreferencesGroup(
+            title="Network",
+            description="What devices see and type to join.",
+        )
+        self.ssid = Adw.EntryRow(title="Name", text=self.store["ssid"] or hotspot.default_ssid())
+        self.password = Adw.PasswordEntryRow(title="Password (8 to 63 characters)")
+        self.password.set_text(hotspot.new_password())
+        new_pw = Gtk.Button(
+            icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER, tooltip_text="New Password"
+        )
+        new_pw.add_css_class("flat")
+        new_pw.connect("clicked", lambda *_a: self.password.set_text(hotspot.new_password()))
+        self.password.add_suffix(new_pw)
+        self.band = Adw.ComboRow(
+            title="Band", model=Gtk.StringList.new([label for _k, label in BANDS])
+        )
+        self.band.set_selected(
+            [k for k, _l in BANDS].index(self.store["band"])
+            if self.store["band"] in ("bg", "a")
+            else 0
+        )
+        for row in (self.ssid, self.password, self.band):
+            net.add(row)
+        page.add(net)
+
+        through = Adw.PreferencesGroup(
+            title="Through",
+            description="Everything from the hotspot's devices leaves through this kiwi-proxy exit, "
+            "names included. The exit's own settings apply: its blocklists, its countries. "
+            "Change them in Kiwi Proxy.",
+        )
+        self.exit_row = Adw.ComboRow(title="Exit", subtitle="…")
+        self.exit_row.connect("notify::selected", lambda *_a: self._show_exit())
+        through.add(self.exit_row)
+        page.add(through)
+
+        self.toasts = Adw.ToastOverlay(child=page)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.append(self.banner)
+        body.append(self.toasts)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(self.header)
+        self.set_content(view)
+
+        self.connect("close-request", self._on_close)
+        self.refresh()
+        self._timer = GLib.timeout_add_seconds(REFRESH_SECONDS, self._tick)
+
+    # ── reading ───────────────────────────────────────────────────────────
+    def toast(self, text: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=6))
+
+    def _tick(self) -> bool:
+        if not self._busy:
+            worker.run(self._read_status, self._show_status, lambda _e: None)
+        return GLib.SOURCE_CONTINUE
+
+    @staticmethod
+    def _read_status():
+        try:
+            return daemon.status(), ""
+        except daemon.DaemonError as exc:
+            return {"state": "off"}, str(exc)
+
+    def refresh(self) -> None:
+        def work():
+            st = self._read_status()
+            try:
+                return st, exits.load(), ""
+            except exits.ExitError as exc:
+                return st, [], str(exc)
+
+        worker.run(work, self._show_all, lambda exc: self.toast(str(exc)))
+
+    def _show_all(self, result) -> None:
+        st, found, problem = result
+        self._exits = found
+        names = [f"{e.name} — {e.kind}" for e in found]
+        self.exit_row.set_model(Gtk.StringList.new(names or ["no exits"]))
+        wanted = st[0].get("exit") or self.store["exit"]
+        index = next((i for i, e in enumerate(found) if e.name == wanted), 0)
+        self.exit_row.set_selected(index)
+        self._show_exit()
+        self._show_status(st, problem)
+
+    def _show_exit(self) -> None:
+        e = self._selected()
+        if e is None:
+            self.exit_row.set_subtitle("make one in Kiwi Proxy first")
+            return
+        bits = ["up" if e.running else "down — started with the hotspot"]
+        bits.append("blocks " + ", ".join(e.blocklists) if e.blocklists else "no blocklist")
+        if e.port is None and e.why_not and "yet" not in e.why_not:
+            bits.append(e.why_not)
+        self.exit_row.set_subtitle(GLib.markup_escape_text(" · ".join(bits)))
+
+    def _selected(self) -> exits.Exit | None:
+        i = self.exit_row.get_selected()
+        return self._exits[i] if 0 <= i < len(self._exits) else None
+
+    def _show_status(self, st_and_problem, problem: str = "") -> None:
+        st, daemon_problem = st_and_problem
+        problem = daemon_problem or problem
+        self.banner.set_title(problem)
+        self.banner.set_revealed(bool(problem))
+        state = st.get("state", "off")
+        self.state_row.set_subtitle(GLib.markup_escape_text(hotspot.describe(st)))
+        on = state != "off"
+        self.toggle.set_label("Stop" if on else "Start")
+        for css, wanted in (("destructive-action", on), ("suggested-action", not on)):
+            (self.toggle.add_css_class if wanted else self.toggle.remove_css_class)(css)
+        self.toggle.set_sensitive(
+            not self._busy and not daemon_problem and (on or bool(self._exits))
+        )
+        for row in (self.ssid, self.password, self.band, self.exit_row):
+            row.set_sensitive(not on and not self._busy)
+        self.header.kit_title.set_subtitle("on" if state == "on" else "")
+
+    # ── acting ────────────────────────────────────────────────────────────
+    def on_toggle(self) -> None:
+        going_down = self.toggle.get_label() == "Stop"
+        e = self._selected()
+        ssid, password = self.ssid.get_text().strip(), self.password.get_text()
+        band = BANDS[self.band.get_selected()][0]
+        self._busy = True
+        self.toggle.set_sensitive(False)
+        self.state_row.set_subtitle(
+            "stopping…" if going_down else f"starting {e.name if e else ''}…"
+        )
+
+        def work():
+            if going_down:
+                daemon.stop()
+                return None
+            return hotspot.start(
+                e.name, ssid=ssid, password=password, band=band, device=self.store["device"]
+            )
+
+        def done(result) -> None:
+            self._busy = False
+            if result is not None:
+                for key, value in (("ssid", ssid), ("band", band), ("exit", result.name)):
+                    self.store.set(key, value)
+            self.refresh()
+
+        def failed(exc: Exception) -> None:
+            self._busy = False
+            self.toast(str(exc))
+            self.refresh()
+
+        worker.run(work, done, failed)
+
+    def open_preferences(self) -> None:
+        Preferences(INFO, self.store, self).present(self)
+
+    def _on_close(self, *_a) -> bool:
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+        return False

@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""kiwi-hotspotd — the root part of Kiwi Hotspot.
+
+A Wi-Fi hotspot whose clients reach the Internet only through one kiwi-proxy
+exit. The exit decides everything else, as it does for kiwi-fox and
+kiwi-custodia: direct or proxied, which ad-blocking lists, which DNS. This
+daemon only builds the path into it, and closes every other one:
+
+    phone ── Wi-Fi ── ap interface ── tunnel device ── tunnel program ── SOCKS5
+                                                        127.0.0.1:<port> = the exit
+
+- NetworkManager makes the access point (mode "shared": addresses for clients).
+- The tunnel program (hev-socks5-tunnel) turns the clients' packets into
+  SOCKS5 connections. It answers their DNS itself with stand-in addresses and
+  hands the *names* to the exit, so the exit resolves them: its blocklists
+  apply, and .onion names work through a Tor exit.
+- An nftables table of our own lets a client's packet go to the tunnel device
+  and nowhere else. If the tunnel stops, clients get nothing. Nothing falls
+  back to the machine's own connection.
+
+It runs as root and owns eu.kiwinetwork.Hotspot on the system bus. The bus
+policy lets the machine's admins call it without a password. Every value a
+caller sends is checked here; the daemon never takes a host for the SOCKS5
+side, only a port on 127.0.0.1.
+
+stdlib + PyGObject only. Lowercase log lines.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+BUS_NAME = "eu.kiwinetwork.Hotspot"
+OBJ_PATH = "/eu/kiwinetwork/Hotspot"
+IFACE = BUS_NAME
+
+RUN = "/run/kiwi-hotspot"
+STATE = f"{RUN}/state.json"
+TUNNEL_CONF = f"{RUN}/tunnel.yml"
+RULESET = f"{RUN}/ruleset.nft"
+TUNNEL_BIN = "/usr/local/libexec/kiwi-hotspot/hev-socks5-tunnel"
+TUNNEL_UNIT = "kiwi-hotspot-tunnel.service"
+NM_DIR = "/etc/NetworkManager/system-connections"
+CON_NAME = "kiwi-hotspot"
+CON_FILE = f"{NM_DIR}/{CON_NAME}.nmconnection"
+
+TABLE = "kiwi_hotspot"
+TUN = "kh-tun"
+ROUTE_TABLE = "177"
+RULE_PREF = "177"
+# The clients' network, and the tunnel's own addresses. 10.42.77.0/24 keeps
+# clear of NetworkManager's default shared range (10.42.0.0/24) and of
+# kiwi-proxy's bridges.
+AP_NET = "10.42.77"
+AP_ADDR = f"{AP_NET}.1"
+TUN_ADDR = "198.18.0.1"
+MAPDNS_ADDR = "198.18.0.2"
+MAPDNS_NET, MAPDNS_MASK = "100.64.0.0", "255.192.0.0"
+
+INTROSPECTION = f"""
+<node>
+  <interface name="{IFACE}">
+    <method name="Start"><arg type="a{{ss}}" name="config" direction="in"/></method>
+    <method name="Stop"/>
+    <method name="GetStatus"><arg type="a{{sv}}" name="status" direction="out"/></method>
+    <method name="ListDevices"><arg type="as" name="devices" direction="out"/></method>
+    <signal name="Changed"/>
+  </interface>
+</node>
+"""
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def run(cmd, check=False, timeout=30, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=check, **kw)
+
+
+class Refused(Exception):
+    """A value the caller sent is not acceptable; the message is for them."""
+
+
+# ── what a caller may ask for ──────────────────────────────────────────────
+IFACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$")
+USER_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
+
+
+def clean_config(raw, devices):
+    """The config as the daemon uses it, or Refused. `devices`: the Wi-Fi
+    interfaces that can be an access point."""
+    unknown = set(raw) - {"ssid", "password", "band", "device", "socks_port", "socks_user", "socks_password", "exit"}
+    if unknown:
+        raise Refused(f"unknown setting: {', '.join(sorted(unknown))}")
+    ssid = raw.get("ssid", "")
+    if not 1 <= len(ssid.encode()) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid):
+        raise Refused("the network name must be 1 to 32 bytes, without control characters")
+    password = raw.get("password", "")
+    if not 8 <= len(password) <= 63 or any(not 32 <= ord(c) < 127 for c in password):
+        raise Refused("the password must be 8 to 63 plain characters (WPA2)")
+    band = raw.get("band", "bg")
+    if band not in ("bg", "a"):
+        raise Refused("the band is bg (2.4 GHz) or a (5 GHz)")
+    device = raw.get("device", "") or (devices[0] if devices else "")
+    if not IFACE_RE.match(device) or device not in devices:
+        raise Refused(f"'{device}' is not a Wi-Fi device that can be an access point here")
+    try:
+        port = int(raw.get("socks_port", ""))
+    except ValueError:
+        raise Refused("socks_port must be a number") from None
+    if not 1 <= port <= 65535:
+        raise Refused("socks_port must be between 1 and 65535")
+    user = raw.get("socks_user", "")
+    spass = raw.get("socks_password", "")
+    if user and not USER_RE.match(user):
+        raise Refused("the SOCKS5 user has characters this cannot carry")
+    if (user or spass) and (not user or not spass or any(ord(c) < 32 or c in "'\"\\" for c in spass)):
+        raise Refused("a SOCKS5 user needs a password (without quotes or backslashes)")
+    label = raw.get("exit", "")
+    if len(label) > 64 or any(ord(c) < 32 for c in label):
+        raise Refused("the exit's name is too long")
+    return {
+        "ssid": ssid, "password": password, "band": band, "device": device,
+        "socks_port": port, "socks_user": user, "socks_password": spass, "exit": label,
+    }
+
+
+# ── the three files the daemon writes ──────────────────────────────────────
+def keyfile(cfg):
+    """NetworkManager's connection, as a keyfile: the password never goes on a
+    command line, where every user could read it."""
+    esc = lambda s: s.replace("\\", "\\\\").replace(";", "\\;")  # noqa: E731 - keyfile escapes
+    return f"""[connection]
+id={CON_NAME}
+type=wifi
+interface-name={cfg["device"]}
+autoconnect=false
+
+[wifi]
+mode=ap
+band={cfg["band"]}
+ssid={esc(cfg["ssid"])}
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk={esc(cfg["password"])}
+
+[ipv4]
+method=shared
+address1={AP_ADDR}/24
+
+[ipv6]
+method=disabled
+"""
+
+
+def ruleset(device):
+    """Our own table. Base chains run before the ones of NetworkManager's
+    sharing and of firewalld (priority - 10), and a drop in any chain is final:
+    whatever they would accept, a client's packet goes to the tunnel device or
+    it goes nowhere. IPv6 is off on the access point; the same drops cover it."""
+    return f"""table inet {TABLE}
+delete table inet {TABLE}
+table inet {TABLE} {{
+  chain hotspot_dns {{
+    type nat hook prerouting priority dstnat - 10;
+    iifname "{device}" meta l4proto {{ tcp, udp }} th dport 53 dnat ip to {MAPDNS_ADDR}:53
+  }}
+  chain hotspot_forward {{
+    type filter hook forward priority filter - 10; policy accept;
+    iifname "{device}" oifname "{TUN}" accept
+    iifname "{TUN}" oifname "{device}" accept
+    iifname "{device}" drop
+    oifname "{device}" drop
+  }}
+  chain hotspot_input {{
+    type filter hook input priority filter - 10; policy accept;
+    iifname "{device}" ct state established,related accept
+    iifname "{device}" udp dport 67 accept
+    iifname "{device}" drop
+  }}
+}}
+"""
+
+
+def tunnel_config(cfg):
+    """hev-socks5-tunnel's config. udp 'tcp': UDP rides inside the SOCKS5 TCP
+    connection where the exit supports it; an exit that does not (Tor) carries
+    TCP only, and DNS still works because mapdns answers it here."""
+    auth = ""
+    if cfg["socks_user"]:
+        auth = f"  username: '{cfg['socks_user']}'\n  password: '{cfg['socks_password']}'\n"
+    return f"""tunnel:
+  name: {TUN}
+  mtu: 8500
+  ipv4: {TUN_ADDR}
+socks5:
+  port: {cfg["socks_port"]}
+  address: 127.0.0.1
+  udp: 'tcp'
+{auth}mapdns:
+  address: {MAPDNS_ADDR}
+  port: 53
+  network: {MAPDNS_NET}
+  netmask: {MAPDNS_MASK}
+  cache-size: 10000
+misc:
+  log-level: warn
+"""
+
+
+# ── the machine ────────────────────────────────────────────────────────────
+def ap_devices():
+    """Wi-Fi interfaces NetworkManager manages that can be an access point."""
+    out = run(["nmcli", "-t", "-f", "DEVICE,TYPE", "device"]).stdout
+    found = []
+    for line in out.splitlines():
+        dev, _, kind = line.partition(":")
+        if kind != "wifi" or not IFACE_RE.match(dev):
+            continue
+        props = run(["nmcli", "-t", "-f", "WIFI-PROPERTIES.AP", "device", "show", dev]).stdout
+        if props.strip().endswith(":yes"):
+            found.append(dev)
+    return found
+
+
+def write_private(path, text):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def tunnel_active():
+    return run(["systemctl", "is-active", "--quiet", TUNNEL_UNIT]).returncode == 0
+
+
+def clients(device):
+    r = run(["iw", "dev", device, "station", "dump"])
+    return sum(1 for line in r.stdout.splitlines() if line.startswith("Station "))
+
+
+class Hotspot:
+    def __init__(self):
+        self.cfg = None
+        self.error = ""
+        try:
+            with open(STATE) as f:
+                self.cfg = json.load(f)  # a restarted daemon finds its hotspot again
+        except (OSError, ValueError):
+            pass
+
+    def start(self, raw):
+        cfg = clean_config(raw, ap_devices())
+        if not os.access(TUNNEL_BIN, os.X_OK):
+            raise Refused(f"the tunnel program is missing ({TUNNEL_BIN}); reinstall kiwi-hotspot")
+        self.stop()
+        self.error = ""
+        dev = cfg["device"]
+        try:
+            # 1. the firewall first: no moment in which a client could go direct
+            write_private(RULESET, ruleset(dev))
+            run(["nft", "-f", RULESET], check=True)
+            # 2. the tunnel, with nothing but the right to configure the network
+            write_private(TUNNEL_CONF, tunnel_config(cfg))
+            run(["systemd-run", "--quiet", "--collect", f"--unit={TUNNEL_UNIT}",
+                 "-p", "CapabilityBoundingSet=CAP_NET_ADMIN", "-p", "AmbientCapabilities=CAP_NET_ADMIN",
+                 "-p", "NoNewPrivileges=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
+                 "-p", "PrivateTmp=yes", "-p", "DevicePolicy=closed", "-p", "DeviceAllow=/dev/net/tun rw",
+                 "-p", "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX",
+                 "-p", "Restart=on-failure", "-p", "RestartSec=2",
+                 TUNNEL_BIN, TUNNEL_CONF], check=True)
+            self._wait_for_tun()
+            # 3. clients' packets take the tunnel's routing table, and only they
+            run(["ip", "link", "set", TUN, "up"], check=True)
+            run(["ip", "route", "replace", "default", "dev", TUN, "table", ROUTE_TABLE], check=True)
+            run(["ip", "rule", "add", "iif", dev, "lookup", ROUTE_TABLE, "pref", RULE_PREF], check=True)
+            for key in ("all", TUN):
+                run(["sysctl", "-qw", f"net.ipv4.conf.{key}.rp_filter=0"])
+            # 4. the access point last
+            write_private(CON_FILE, keyfile(cfg))
+            run(["nmcli", "connection", "load", CON_FILE], check=True)
+            run(["nmcli", "connection", "up", CON_NAME], check=True, timeout=60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            detail = (getattr(exc, "stderr", "") or str(exc)).strip().splitlines()
+            self.stop()
+            self.error = detail[-1] if detail else "could not start"
+            raise Refused(f"the hotspot did not start: {self.error}") from None
+        public = {k: v for k, v in cfg.items() if k not in ("password", "socks_password")}
+        write_private(STATE, json.dumps(public))
+        self.cfg = public
+        log(f"hotspot up on {dev}, through 127.0.0.1:{cfg['socks_port']} ({cfg['exit'] or 'exit'})")
+
+    def _wait_for_tun(self):
+        for _ in range(50):
+            if os.path.exists(f"/sys/class/net/{TUN}"):
+                return
+            if run(["systemctl", "is-failed", "--quiet", TUNNEL_UNIT]).returncode == 0:
+                break
+            subprocess.run(["sleep", "0.1"], check=False)
+        raise OSError("the tunnel did not come up (is the exit up, and its host port open?)")
+
+    def stop(self):
+        """In the order that never opens a path: the access point goes first,
+        the firewall last."""
+        dev = (self.cfg or {}).get("device", "")
+        run(["nmcli", "connection", "down", CON_NAME])
+        run(["nmcli", "connection", "delete", CON_NAME])
+        for path in (CON_FILE,):
+            if os.path.exists(path):
+                os.unlink(path)
+        while run(["ip", "rule", "del", "pref", RULE_PREF]).returncode == 0:
+            pass
+        run(["ip", "route", "flush", "table", ROUTE_TABLE])
+        run(["systemctl", "stop", TUNNEL_UNIT])
+        run(["systemctl", "reset-failed", TUNNEL_UNIT])
+        run(["nft", "delete", "table", "inet", TABLE])
+        for path in (TUNNEL_CONF, RULESET, STATE):
+            if os.path.exists(path):
+                os.unlink(path)
+        if self.cfg:
+            log(f"hotspot down{f' on {dev}' if dev else ''}")
+        self.cfg = None
+
+    def status(self):
+        if not self.cfg:
+            return {"state": "off", "error": self.error}
+        dev = self.cfg["device"]
+        ap_up = CON_NAME in run(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).stdout.split()
+        tun_up = tunnel_active()
+        rules = run(["nft", "list", "table", "inet", TABLE]).returncode == 0
+        if ap_up and tun_up and rules:
+            state = "on"
+        elif ap_up and rules:
+            state = "blocked"  # the tunnel is down: clients are connected and get nothing
+        elif ap_up:
+            state = "unprotected"  # must not happen; said loudly if it does
+        else:
+            state = "off"
+        return {"state": state, "ssid": self.cfg["ssid"], "device": dev, "band": self.cfg["band"],
+                "exit": self.cfg["exit"], "socks_port": self.cfg["socks_port"],
+                "clients": clients(dev) if ap_up else 0, "error": self.error}
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("kiwi-hotspotd runs as root (systemd starts it)")
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    hotspot = Hotspot()
+    loop = GLib.MainLoop()
+    node = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION)
+
+    def handle(conn, _sender, _path, _iface, method, params, invocation):
+        try:
+            if method == "Start":
+                hotspot.start(dict(params.unpack()[0]))
+                invocation.return_value(None)
+            elif method == "Stop":
+                hotspot.stop()
+                invocation.return_value(None)
+            elif method == "GetStatus":
+                st = {k: GLib.Variant("i" if isinstance(v, int) else "s", v) for k, v in hotspot.status().items()}
+                invocation.return_value(GLib.Variant("(a{sv})", (st,)))
+                return
+            elif method == "ListDevices":
+                invocation.return_value(GLib.Variant("(as)", (ap_devices(),)))
+                return
+            conn.emit_signal(None, OBJ_PATH, IFACE, "Changed", None)
+        except Refused as exc:
+            invocation.return_dbus_error(f"{IFACE}.Refused", str(exc))
+        except Exception as exc:  # noqa: BLE001 - a daemon answers, it does not die
+            log(f"error in {method}: {exc}")
+            invocation.return_dbus_error(f"{IFACE}.Failed", "internal error; see journalctl -u kiwi-hotspotd")
+
+    def on_bus(conn, _name):
+        conn.register_object(OBJ_PATH, node.interfaces[0], handle, None, None)
+
+    def on_lost(_conn, _name):
+        log("lost the bus name; stopping")
+        loop.quit()
+
+    Gio.bus_own_name(Gio.BusType.SYSTEM, BUS_NAME, Gio.BusNameOwnerFlags.NONE, on_bus, None, on_lost)
+    log("kiwi-hotspotd ready")
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

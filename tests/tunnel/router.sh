@@ -1,0 +1,34 @@
+#!/bin/bash
+# The hotspot side of tests/tunnel.sh: the daemon's own ruleset and tunnel
+# config, in a container that forwards the "phone" container's traffic.
+set -u
+dnf -y -q install iproute curl python3 nftables procps-ng >/dev/null 2>&1
+read -r _ SUM FILE < <(grep "^$(uname -m) " /src/data/tunnel.sha256)
+VER="$(sed -n 's/^VERSION=//p' /src/data/tunnel.sha256)"
+curl -fsSL -o /hev "https://github.com/heiher/hev-socks5-tunnel/releases/download/$VER/$FILE"
+echo "$SUM  /hev" | sha256sum -c --status || { echo "tunnel program: wrong checksum" > /out/router.txt; touch /out/ready; exit 1; }
+chmod +x /hev
+python3 /src/tests/tunnel/socks.py > /out/socks.log 2>&1 &
+AP=$(ip -o -4 addr show | awk '$4 ~ /^10\.89\.77\./ {print $2}')
+python3 - "$AP" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("d", "/src/daemon/kiwi-hotspotd")
+d = importlib.util.module_from_spec(importlib.util.spec_from_loader("d", loader)); loader.exec_module(d)
+cfg = d.clean_config({"ssid": "t", "password": "password1", "socks_port": "1080", "device": sys.argv[1]}, [sys.argv[1]])
+open("/hev.yml", "w").write(d.tunnel_config(cfg))
+open("/rules.nft", "w").write(d.ruleset(sys.argv[1]))
+open("/tun", "w").write(d.TUN)
+PY
+TUN="$(cat /tun)"
+/hev /hev.yml > /out/hev.log 2>&1 &
+for _ in $(seq 50); do [ -e "/sys/class/net/$TUN" ] && break; sleep 0.1; done
+ip link set "$TUN" up
+ip route replace default dev "$TUN" table 177
+ip rule add iif "$AP" lookup 177 pref 177
+nft -f /rules.nft 2> /out/nft.err
+echo "rules=$?" > /out/router.txt
+touch /out/ready
+while [ ! -e /out/stop-tunnel ]; do sleep 0.5; done
+pkill -f '^/hev'
+touch /out/tunnel-stopped
+sleep 60

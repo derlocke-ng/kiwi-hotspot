@@ -1,0 +1,26 @@
+# kiwi.manifest — app metadata for kiwi-updater
+NAME=kiwi-hotspot
+DESCRIPTION=Wi-Fi hotspot whose devices go through one kiwi-proxy exit — Tor, a VPN, or direct with ad-blocking — and never around it
+VERSION=0.1.0
+AUTHOR=derlocke-ng
+HOMEPAGE=https://github.com/derlocke-ng/kiwi-hotspot
+LICENSE=GPL-3.0-or-later
+
+COMPONENTS=daemon cli gui
+CATEGORY=Network
+TAGS=wifi hotspot access-point tethering tor vpn proxy adblock nftables kiwi-proxy
+
+SCOPES=user system
+ROOT_REASON=installs a root daemon that makes the Wi-Fi access point, the firewall that keeps its devices inside the tunnel, and the tunnel itself
+
+ICON=data/eu.kiwinetwork.KiwiHotspot.svg
+ABOUT=README.md
+
+# kiwi-proxy makes the exits a hotspot goes through; the root part needs the rest
+DEPENDS=kiwi-proxy python3 nmcli nft ip iw curl
+PACKAGES_DNF=NetworkManager nftables iproute iw curl python3 python3-gobject
+PACKAGES_APT=network-manager nftables iproute2 iw curl python3 python3-gi
+PACKAGES_PACMAN=networkmanager nftables iproute2 iw curl python python-gobject
+PACKAGES_ZYPPER=NetworkManager nftables iproute2 iw curl python3 python3-gobject
+
+INSTALLER=install.sh

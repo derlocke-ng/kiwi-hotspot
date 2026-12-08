@@ -1,0 +1,42 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q python3-venv python3-gi gir1.2-adw-1 shellcheck xvfb
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/pip install -q pytest ruff
+      - run: .venv/bin/ruff check src tests daemon/kiwi-hotspotd && .venv/bin/ruff format --check src tests
+      - run: shellcheck -S warning install.sh tests/*.sh tests/tunnel/*.sh tools/*.sh
+      - run: bash tools/kit-check.sh && bash tools/check-version.sh
+      - run: xvfb-run -a .venv/bin/python -m pytest tests/unit -q
+      - name: the window's modules import (GTK 4, libadwaita)
+        run: PYTHONPATH=src python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); import kiwi_hotspot.ui.window"
+      - name: the user part installs and uninstalls
+        run: |
+          export KIWI_PREFIX="$RUNNER_TEMP/prefix"
+          ./install.sh install
+          "$KIWI_PREFIX/bin/kiwi-hotspot" --version
+          ./install.sh uninstall
+          test ! -e "$KIWI_PREFIX/bin/kiwi-hotspot"
+
+  # A client's packets through the daemon's own firewall rules and tunnel
+  # config, in two containers: names reach the SOCKS5 side, nothing goes
+  # around it, nothing after the tunnel stops.
+  tunnel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo modprobe tun || true
+      - run: ENGINE=docker bash tests/tunnel.sh
