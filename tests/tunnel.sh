@@ -32,6 +32,7 @@ phone="$("$ENGINE" run --rm --name kh-phone --network "$NET" --ip 10.89.77.50 --
     --security-opt label=disable -e ROUTER=10.89.77.2 -v "$PWD":/src:ro -v "$OUT":/out "$IMAGE" bash /src/tests/tunnel/phone.sh 2>&1)"
 get() { sed -n "s/^$1=//p" <<<"$phone" | head -1; }
 
+sed "s/^/cpu: /" "$OUT/cpu.txt" 2>/dev/null
 check "the daemon's ruleset loads" "$(cat "$OUT/router.txt" 2>/dev/null)" "rules=0"
 [[ -s $OUT/nft.err ]] && cat "$OUT/nft.err"
 dns="$(get dns)"

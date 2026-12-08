@@ -20,6 +20,7 @@ open("/rules.nft", "w").write(d.ruleset(sys.argv[1]))
 open("/tun", "w").write(d.TUN)
 PY
 TUN="$(cat /tun)"
+{ grep -m1 "model name" /proc/cpuinfo; LD_SHOW_AUXV=1 /bin/true | grep -i MINSIGSTKSZ; grep -m1 -o "amx[a-z_0-9]*\|avx512f" /proc/cpuinfo | sort -u | tr "\n" " "; echo; } > /out/cpu.txt 2>&1
 sed -i 's/log-level: warn/log-level: debug/' /hev.yml   # the test wants to see why, if it fails
 /hev /hev.yml > /out/hev.log 2>&1 &
 HEV=$!
