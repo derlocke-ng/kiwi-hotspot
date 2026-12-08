@@ -29,6 +29,9 @@ nft -f /rules.nft 2> /out/nft.err
 echo "rules=$?" > /out/router.txt
 touch /out/ready
 while [ ! -e /out/stop-tunnel ]; do sleep 0.5; done
+# what the router looked like, shown when a check fails
+{ ip -br addr; ip rule; ip route show table 177; ip -s link show "$TUN"; pgrep -a hev || echo "tunnel program: not running"
+  sysctl net.ipv4.ip_forward net.ipv4.conf.all.rp_filter; nft list ruleset | head -60; } > /out/diag.txt 2>&1
 pkill -f '^/hev'
 touch /out/tunnel-stopped
 sleep 60

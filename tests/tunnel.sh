@@ -45,5 +45,9 @@ check "nothing went around the SOCKS5 server" "$(grep -c 'SOCKS cmd=1' "$OUT/soc
 check "with the tunnel stopped, the phone gets nothing" "$(get after_stop)" "000"
 
 echo
-if (( fails )); then echo "$fails failed"; echo "$phone"; exit 1; fi
+if (( fails )); then
+    echo "$fails failed"; echo "$phone"
+    for f in diag.txt hev.log socks.log; do echo "── $f"; cat "$OUT/$f" 2>/dev/null; done
+    exit 1
+fi
 echo "all passed"
