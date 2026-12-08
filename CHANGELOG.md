@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-09
 
 The first version. It is experimental: the firewall and the tunnel are
 tested in containers, the access point has not been tested with a real
