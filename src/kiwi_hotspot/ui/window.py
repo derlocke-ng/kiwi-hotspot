@@ -31,6 +31,7 @@ class Window(Adw.ApplicationWindow):
         self.store = Store(INFO, DEFAULTS)
         geometry.restore(self, INFO)
         self._exits: list[exits.Exit] = []
+        self._devices: list[str] = []
         self._busy = False
 
         self.header = header.build(
@@ -71,7 +72,10 @@ class Window(Adw.ApplicationWindow):
             if self.store["band"] in ("bg", "a")
             else 0
         )
-        for row in (self.ssid, self.password, self.band):
+        self.device = Adw.ComboRow(
+            title="Wi-Fi Device", subtitle="…", model=Gtk.StringList.new(["…"])
+        )
+        for row in (self.ssid, self.password, self.band, self.device):
             net.add(row)
         page.add(net)
 
@@ -118,15 +122,28 @@ class Window(Adw.ApplicationWindow):
         def work():
             st = self._read_status()
             try:
-                return st, exits.load(), ""
+                devices = daemon.devices()
+            except daemon.DaemonError:
+                devices = []
+            try:
+                return st, exits.load(), "", devices
             except exits.ExitError as exc:
-                return st, [], str(exc)
+                return st, [], str(exc), devices
 
         worker.run(work, self._show_all, lambda exc: self.toast(str(exc)))
 
     def _show_all(self, result) -> None:
-        st, found, problem = result
+        st, found, problem, devices = result
         self._exits = found
+        self._devices = devices
+        self.device.set_model(Gtk.StringList.new(devices or ["none"]))
+        using = st[0].get("device") or self.store["device"]
+        self.device.set_selected(devices.index(using) if using in devices else 0)
+        self.device.set_subtitle(
+            "The card that becomes the access point."
+            if devices
+            else "No Wi-Fi device here can be an access point."
+        )
         names = [f"{e.name} — {e.kind}" for e in found]
         self.exit_row.set_model(Gtk.StringList.new(names or ["no exits"]))
         wanted = st[0].get("exit") or self.store["exit"]
@@ -162,9 +179,11 @@ class Window(Adw.ApplicationWindow):
         for css, wanted in (("destructive-action", on), ("suggested-action", not on)):
             (self.toggle.add_css_class if wanted else self.toggle.remove_css_class)(css)
         self.toggle.set_sensitive(
-            not self._busy and not daemon_problem and (on or bool(self._exits))
+            not self._busy
+            and not daemon_problem
+            and (on or (bool(self._exits) and bool(self._devices)))
         )
-        for row in (self.ssid, self.password, self.band, self.exit_row):
+        for row in (self.ssid, self.password, self.band, self.device, self.exit_row):
             row.set_sensitive(not on and not self._busy)
         self.header.kit_title.set_subtitle("on" if state == "on" else "")
 
@@ -174,6 +193,8 @@ class Window(Adw.ApplicationWindow):
         e = self._selected()
         ssid, password = self.ssid.get_text().strip(), self.password.get_text()
         band = BANDS[self.band.get_selected()][0]
+        i = self.device.get_selected()
+        device = self._devices[i] if 0 <= i < len(self._devices) else ""
         self._busy = True
         self.toggle.set_sensitive(False)
         self.state_row.set_subtitle(
@@ -184,14 +205,17 @@ class Window(Adw.ApplicationWindow):
             if going_down:
                 daemon.stop()
                 return None
-            return hotspot.start(
-                e.name, ssid=ssid, password=password, band=band, device=self.store["device"]
-            )
+            return hotspot.start(e.name, ssid=ssid, password=password, band=band, device=device)
 
         def done(result) -> None:
             self._busy = False
             if result is not None:
-                for key, value in (("ssid", ssid), ("band", band), ("exit", result.name)):
+                for key, value in (
+                    ("ssid", ssid),
+                    ("band", band),
+                    ("exit", result.name),
+                    ("device", device),
+                ):
                     self.store.set(key, value)
             self.refresh()
 

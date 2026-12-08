@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2 — unreleased
+
+- **The window lets you choose the Wi-Fi device.** With more than one Wi-Fi
+  card, **Wi-Fi Device** under Network lists the ones that can be an access
+  point, and the window remembers your choice. Until now only the command
+  had this, as `--device`. If no device can be an access point, the row says
+  so and **Start** is off.
+
 ## 0.1.1 — 2026-12-09
 
 - **Installing the root part no longer offers to install packages that are
