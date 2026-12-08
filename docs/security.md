@@ -75,6 +75,11 @@ kiwi-hotspot changes nothing in kiwi-proxy except through its command:
   DNS handling are tested with two containers on a virtual network. The
   access point itself, on real hardware with a phone, has not been tested
   in version 0.1.0.
+- **Processors with Intel AMX.** The tunnel program, in versions 2.20.0 and
+  2.21.0, does not start on processors with Intel AMX (Xeon server
+  processors since 2023). The hotspot does not start there, and the error
+  names `kiwi-hotspot-tunnel.service`. CI skips the tunnel test on such
+  machines.
 - **UDP.** DNS works with every exit. Other UDP, for example QUIC and many
   voice and video calls, has not been tested and does not work through a
   Tor exit, which carries TCP only. Browsers fall back from QUIC to TCP.

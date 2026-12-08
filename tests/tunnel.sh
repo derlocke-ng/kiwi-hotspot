@@ -32,7 +32,16 @@ phone="$("$ENGINE" run --rm --name kh-phone --network "$NET" --ip 10.89.77.50 --
     --security-opt label=disable -e ROUTER=10.89.77.2 -v "$PWD":/src:ro -v "$OUT":/out "$IMAGE" bash /src/tests/tunnel/phone.sh 2>&1)"
 get() { sed -n "s/^$1=//p" <<<"$phone" | head -1; }
 
-sed "s/^/cpu: /" "$OUT/cpu.txt" 2>/dev/null
+# hev-socks5-tunnel 2.20.0 and 2.21.0 do not start on processors whose
+# signal frames are larger than its signal stack (Intel with AMX: the kernel
+# says AT_MINSIGSTKSZ 11952). It exits with 254 before it opens anything.
+# Nothing here can be tested on such a machine; say so instead of failing.
+minsig="$(sed -n 2p "$OUT/cpu.txt" 2>/dev/null)"
+if [[ "$(cat "$OUT/tunnel-exit" 2>/dev/null)" == 254 && ${minsig:-0} -gt 8192 ]]; then
+    echo "SKIPPED: the tunnel program does not start on this processor ($(sed -n 1p "$OUT/cpu.txt"), AT_MINSIGSTKSZ $minsig)"
+    [[ -n ${GITHUB_ACTIONS:-} ]] && echo "::warning::tunnel test skipped: hev-socks5-tunnel does not start on this runner's processor"
+    exit 0
+fi
 check "the daemon's ruleset loads" "$(cat "$OUT/router.txt" 2>/dev/null)" "rules=0"
 [[ -s $OUT/nft.err ]] && cat "$OUT/nft.err"
 dns="$(get dns)"

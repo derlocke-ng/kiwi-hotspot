@@ -302,7 +302,7 @@ class Hotspot:
             if run(["systemctl", "is-failed", "--quiet", TUNNEL_UNIT]).returncode == 0:
                 break
             subprocess.run(["sleep", "0.1"], check=False)
-        raise OSError("the tunnel did not come up (is the exit up, and its host port open?)")
+        raise OSError(f"the tunnel program did not start; see journalctl -u {TUNNEL_UNIT}")
 
     def stop(self):
         """In the order that never opens a path: the access point goes first,

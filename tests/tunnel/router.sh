@@ -20,14 +20,12 @@ open("/rules.nft", "w").write(d.ruleset(sys.argv[1]))
 open("/tun", "w").write(d.TUN)
 PY
 TUN="$(cat /tun)"
-{ grep -m1 "model name" /proc/cpuinfo; LD_SHOW_AUXV=1 /bin/true | grep -i MINSIGSTKSZ; grep -m1 -o "amx[a-z_0-9]*\|avx512f" /proc/cpuinfo | sort -u | tr "\n" " "; echo; } > /out/cpu.txt 2>&1
-sed -i 's/log-level: warn/log-level: debug/' /hev.yml   # the test wants to see why, if it fails
+{ grep -m1 "model name" /proc/cpuinfo | sed 's/.*: //'; LD_SHOW_AUXV=1 /bin/true | sed -n 's/^AT_MINSIGSTKSZ: *//p'; } > /out/cpu.txt 2>&1
 /hev /hev.yml > /out/hev.log 2>&1 &
 HEV=$!
 for _ in $(seq 50); do [ -e "/sys/class/net/$TUN" ] && break; sleep 0.1; done
-if [ ! -e "/sys/class/net/$TUN" ]; then
-    kill -0 "$HEV" 2>/dev/null || { wait "$HEV"; echo "tunnel program exited with $?" >> /out/hev.log; }
-    { ls -l /dev/net/tun /hev; dnf -y -q install strace >/dev/null 2>&1; timeout 5 strace -f /hev /hev.yml 2>&1 | tail -40; } >> /out/hev.log 2>&1
+if [ ! -e "/sys/class/net/$TUN" ] && ! kill -0 "$HEV" 2>/dev/null; then
+    wait "$HEV"; echo "$?" > /out/tunnel-exit
 fi
 ip link set "$TUN" up
 ip route replace default dev "$TUN" table 177

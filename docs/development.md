@@ -46,6 +46,10 @@ closed to the phone, that nothing goes around the SOCKS5 server, and that
 the phone gets nothing after the tunnel stops. It makes no access point and
 changes nothing on your machine's network.
 
+On a processor with Intel AMX the tunnel program does not start (see
+[Security](security.md#known-gaps)). The test prints `SKIPPED` there and
+ends with success, because nothing can be tested.
+
 CI (`.github/workflows/ci.yml`, Ubuntu 24.04) runs ruff, shellcheck, the
 kit check, the version check, the unit tests, an import of the window's
 modules, an install and uninstall of the user part, and the tunnel test
