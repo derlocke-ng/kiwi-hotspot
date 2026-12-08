@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 — unreleased
+## 0.1.2 — 2026-12-09
 
 - **The window lets you choose the Wi-Fi device.** With more than one Wi-Fi
   card, **Wi-Fi Device** under Network lists the ones that can be an access
