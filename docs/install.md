@@ -10,7 +10,7 @@
   so the computer needs another way to the Internet, for example a cable or
   a second Wi-Fi card.
 - [kiwi-proxy](https://kiwi-network.eu/docs/clients/kiwi-proxy/), which makes
-  the exits. kiwi installs it with kiwi-hotspot.
+  the exits. Install it with `kiwi install kiwi-proxy`.
 - Python 3.11 with PyGObject; GTK 4 and libadwaita 1.5 for the window.
 - An x86_64 or aarch64 processor. The tunnel program has no build for others
   in this release.

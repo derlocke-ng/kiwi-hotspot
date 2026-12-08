@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 — unreleased
+
+- **Installing the root part no longer offers to install packages that are
+  already there.** The manifest listed kiwi-proxy as a dependency. kiwi checks
+  that list for the root part too, root does not see kiwi-proxy in your
+  `~/.local/bin`, and so kiwi reported it missing and offered the whole
+  package list (on Fedora Atomic with a reboot). kiwi-proxy is no longer in
+  the list. kiwi does not install it with kiwi-hotspot any more; the command
+  and the window say `kiwi install kiwi-proxy` when it is missing.
+
 ## 0.1.0 — 2026-12-09
 
 The first version. It is experimental: the firewall and the tunnel are
