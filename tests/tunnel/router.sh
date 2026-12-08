@@ -26,7 +26,7 @@ HEV=$!
 for _ in $(seq 50); do [ -e "/sys/class/net/$TUN" ] && break; sleep 0.1; done
 if [ ! -e "/sys/class/net/$TUN" ]; then
     kill -0 "$HEV" 2>/dev/null || { wait "$HEV"; echo "tunnel program exited with $?" >> /out/hev.log; }
-    { ls -l /dev/net/tun /hev; cat /hev.yml; sysctl net.ipv6.conf.all.disable_ipv6; } >> /out/hev.log 2>&1
+    { ls -l /dev/net/tun /hev; dnf -y -q install strace >/dev/null 2>&1; timeout 5 strace -f /hev /hev.yml 2>&1 | tail -40; } >> /out/hev.log 2>&1
 fi
 ip link set "$TUN" up
 ip route replace default dev "$TUN" table 177
