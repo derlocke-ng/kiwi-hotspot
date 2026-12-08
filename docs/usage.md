@@ -80,8 +80,10 @@ the devices get no connections. Check the exit with `kiwi-proxy list`.
 ## The window
 
 **Kiwi Hotspot** in the app grid shows the state with a **Start** or **Stop**
-button, the network's name, password and band, and the list of exits. It
-remembers the name, the band and the exit, not the password: each time the
+button, the network's name, password and band, the Wi-Fi device, and the list
+of exits. **Wi-Fi Device** lists the cards that can be an access point; with
+more than one card you choose here which one becomes the hotspot. The window
+remembers the name, the band, the device and the exit, not the password: each time the
 window opens it suggests a new one. The window refreshes every five seconds.
 
 ## Troubleshooting

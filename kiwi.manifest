@@ -1,7 +1,7 @@
 # kiwi.manifest — app metadata for kiwi-updater
 NAME=kiwi-hotspot
 DESCRIPTION=Wi-Fi hotspot whose devices go through one kiwi-proxy exit — Tor, a VPN, or direct with ad-blocking — and never around it
-VERSION=0.1.1
+VERSION=0.1.2
 AUTHOR=derlocke-ng
 HOMEPAGE=https://github.com/derlocke-ng/kiwi-hotspot
 LICENSE=GPL-3.0-or-later
