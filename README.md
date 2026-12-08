@@ -13,7 +13,7 @@ It is part of the Kiwi desktop: apps for Linux workstations that
 [kiwi-updater](https://kiwi-network.eu/docs/desktop/kiwi-updater/) installs
 from git catalogs. It has a command, a GTK window and a root service.
 
-- Latest release: **v0.1.0**. It is experimental: its firewall and
+- Latest release: **v0.1.1**. It is experimental: its firewall and
   tunnel are tested in containers, and it has not been tested with a real
   Wi-Fi card.
 - Runs on: Linux with NetworkManager, nftables and systemd, on x86_64 and
@@ -26,7 +26,8 @@ from git catalogs. It has a command, a GTK window and a root service.
 kiwi install kiwi-hotspot
 ```
 
-kiwi installs kiwi-proxy first if it is missing. The command and the window
+Install kiwi-proxy first if you do not have it (`kiwi install kiwi-proxy`).
+The command and the window
 go to `~/.local`. The root service, its firewall rules and the tunnel program
 are installed as root; [Install](docs/install.md) lists every file.
 

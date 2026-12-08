@@ -74,7 +74,7 @@ kiwi-hotspot changes nothing in kiwi-proxy except through its command:
 - **Not tested with a real Wi-Fi card.** The firewall, the tunnel and the
   DNS handling are tested with two containers on a virtual network. The
   access point itself, on real hardware with a phone, has not been tested
-  in version 0.1.0.
+  so far.
 - **Processors with Intel AMX.** The tunnel program, in versions 2.20.0 and
   2.21.0, does not start on processors with Intel AMX (Xeon server
   processors since 2023). The hotspot does not start there, and the error
