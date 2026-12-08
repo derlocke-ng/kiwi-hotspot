@@ -1,0 +1,98 @@
+# Using kiwi-hotspot
+
+A hotspot always goes through exactly one kiwi-proxy exit. You make and
+configure exits in kiwi-proxy, as you do for kiwi-fox and kiwi-custodia.
+kiwi-hotspot only chooses one and sends the hotspot's devices into it.
+
+## Choose an exit
+
+```bash
+kiwi-hotspot exits
+```
+
+Each line shows an exit's name, its kind (`Tor`, `direct`, `proxy` or the
+name of a kiwi-proxy module), whether it is up, its port on this machine,
+and its blocklists.
+
+What the devices get depends only on the exit:
+
+| You want | Use an exit that is |
+|---|---|
+| ad-blocking on your own line | *direct* in kiwi-proxy, with blocklists such as oisd |
+| everything through Tor, with `.onion` sites | a Tor exit |
+| everything through a VPN or a proxy | that VPN or proxy exit |
+
+Blocklists and DNS are the exit's settings in kiwi-proxy. kiwi-hotspot has
+no blocker of its own.
+
+A hotspot needs the exit's SOCKS5 port on `127.0.0.1` of your computer.
+kiwi-proxy calls this *exposing* the exit. If the exit is not exposed,
+`kiwi-hotspot start` runs `kiwi-proxy set NAME --expose 127.0.0.1:PORT`
+with a free port. If the exit is down, it runs `kiwi-proxy up NAME`. An exit
+that is exposed on another address, or with a user name, is left as it is
+and the start is refused with the reason.
+
+## Start and stop
+
+```bash
+kiwi-hotspot start tor
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--ssid NAME` | the network's name, 1 to 32 bytes | `kiwi-` and the computer's name |
+| `--password TEXT` | the WPA2 password, 8 to 63 plain characters | a new one is made and printed |
+| `--password-stdin` | read the password from standard input | |
+| `--band bg` or `--band a` | 2.4 GHz or 5 GHz | `bg` |
+| `--device NAME` | the Wi-Fi device | the first that can be an access point |
+
+A password given with `--password` is visible to other users of the computer
+in the process list while the command runs. `--password-stdin` avoids that.
+
+```bash
+kiwi-hotspot stop
+```
+
+```bash
+kiwi-hotspot status
+```
+
+`kiwi-hotspot devices` lists the Wi-Fi devices that can be an access point.
+
+The hotspot does not start with the computer. After a restart you start it
+again.
+
+## States
+
+| State | Meaning |
+|---|---|
+| On | The access point, the tunnel and the firewall are up. The line shows the network, the exit and the number of devices. |
+| Off | No hotspot. After a failed start the line also shows the reason. |
+| Blocking | The access point is up but the tunnel is not running. Devices are connected and get nothing. |
+| NOT PROTECTED | The access point is up without its firewall. The root service never makes this state itself; if you see it, stop the hotspot. |
+
+`kiwi-hotspot status` exits with 0 for On and Off, and with 2 for the other
+two.
+
+If the exit itself stops while the tunnel still runs, the state stays On and
+the devices get no connections. Check the exit with `kiwi-proxy list`.
+
+## The window
+
+**Kiwi Hotspot** in the app grid shows the state with a **Start** or **Stop**
+button, the network's name, password and band, and the list of exits. It
+remembers the name, the band and the exit, not the password: each time the
+window opens it suggests a new one. The window refreshes every five seconds.
+
+## Troubleshooting
+
+- **"the root part of kiwi-hotspot is not running"**: check
+  `systemctl status kiwi-hotspotd`. `journalctl -u kiwi-hotspotd` shows its
+  log.
+- **"only this machine's admins may run the hotspot"**: your user is not in
+  the admin group named in [Install](install.md#what-is-installed-where).
+- **No device is listed**: the card or its driver cannot be an access
+  point, or NetworkManager does not manage it.
+- **A device joins but loads nothing**: the exit is down or cannot connect.
+  With a Tor exit, apps that need UDP do not work; see
+  [Security](security.md#known-gaps).

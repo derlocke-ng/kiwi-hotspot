@@ -1,0 +1,8 @@
+# hev-socks5-tunnel, the program that turns the hotspot clients' packets into
+# SOCKS5 connections (MIT, https://github.com/heiher/hev-socks5-tunnel).
+# install.sh downloads the release named here and installs it only when its
+# SHA-256 is the one on its line. To move to a newer release: change VERSION
+# and both sums (the release page lists them), and run tests/tunnel.sh.
+VERSION=2.20.0
+x86_64  e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528  hev-socks5-tunnel-linux-x86_64
+aarch64 092c9fd2d6ceddec16450821c8b60e7b9d52e7671e5dd810d8df12c776519073  hev-socks5-tunnel-linux-arm64

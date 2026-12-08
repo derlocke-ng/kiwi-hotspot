@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kiwi Hotspot
+GenericName=Wi-Fi Hotspot
+Comment=A Wi-Fi hotspot whose devices go through one kiwi-proxy exit
+Exec=kiwi-hotspot-gui
+Icon=eu.kiwinetwork.KiwiHotspot
+Terminal=false
+Categories=Network;
+StartupNotify=true
+StartupWMClass=eu.kiwinetwork.KiwiHotspot
+Keywords=kiwi;wifi;hotspot;tethering;tor;vpn;proxy;

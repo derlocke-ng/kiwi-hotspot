@@ -1,0 +1,98 @@
+# Security
+
+This page says which path a hotspot device's traffic takes, what stops it
+from taking another, what runs as root, and what is not covered.
+
+## The path
+
+```
+device ── Wi-Fi ── access point ── tunnel device ── tunnel program ── SOCKS5 on 127.0.0.1 ── the exit
+```
+
+1. NetworkManager makes the access point with WPA2 and gives the devices
+   addresses in `10.42.77.0/24`. IPv6 is switched off on the access point.
+2. A routing rule sends every packet that arrives from the access point to
+   the tunnel device `kh-tun`. The rule applies to those packets only. Your
+   computer's own traffic is not changed.
+3. The tunnel program, hev-socks5-tunnel, turns the packets into SOCKS5
+   connections to `127.0.0.1` on the exit's port.
+4. DNS questions from the devices, to whichever server they ask, are
+   redirected to the tunnel program. It answers with a stand-in address from
+   `100.64.0.0/10` and remembers the name. When the device then connects to
+   that address, the tunnel program gives the exit the name, not an address.
+   So the exit resolves every name itself: its blocklists apply, and
+   `.onion` names work through a Tor exit.
+
+## What is blocked
+
+The root service loads one nftables table of its own, `inet kiwi_hotspot`.
+Its chains run before those of NetworkManager and firewalld, and a packet
+they drop is not accepted later.
+
+- A packet from the access point is forwarded to the tunnel device or
+  dropped. It never reaches your computer's own network connection.
+- A device cannot reach services on your computer. Only DHCP and the
+  answers to DNS are accepted from the access point.
+- If the tunnel program stops, the table stays. Devices stay connected to
+  the Wi-Fi and get nothing. This is called *fail-closed*.
+
+The start order keeps it so. The firewall table is loaded first, then the
+tunnel, then the routing rule, and the access point last. Stopping goes the
+other way round, and the firewall table is removed last. If the root
+service itself stops or is restarted, the table stays in place.
+
+## What runs as root
+
+`kiwi-hotspotd` runs as root and has the name `eu.kiwinetwork.Hotspot` on
+the system bus. It offers four calls: `Start`, `Stop`, `GetStatus` and
+`ListDevices`. The D-Bus policy allows them for root and for the members of
+the machine's admin group, without a password, and for nobody else.
+
+The service checks every value of `Start`: the network name, the password,
+the band, the device (it must be one that NetworkManager reports as able to
+be an access point) and the SOCKS5 port. It accepts a port only, never an
+address: the tunnel always connects to `127.0.0.1`. A member of the admin
+group can therefore point the hotspot at any local port, and at nothing
+else.
+
+The Wi-Fi password is written to a NetworkManager connection file that only
+root can read. It is not passed on a command line and not kept in the
+service's state file.
+
+The tunnel program runs as its own systemd unit,
+`kiwi-hotspot-tunnel.service`. It is root with one capability,
+`CAP_NET_ADMIN`, a read-only file system, no home directories and no device
+except `/dev/net/tun`. The binary comes from its upstream release page and
+is installed only when its SHA-256 matches the pinned one; see
+[Install](install.md#the-tunnel-program).
+
+kiwi-hotspot changes nothing in kiwi-proxy except through its command:
+`kiwi-proxy set NAME --expose` and `kiwi-proxy up NAME`, run as you.
+
+## Known gaps
+
+- **Not tested with a real Wi-Fi card.** The firewall, the tunnel and the
+  DNS handling are tested with two containers on a virtual network. The
+  access point itself, on real hardware with a phone, has not been tested
+  in version 0.1.0.
+- **Processors with Intel AMX.** The tunnel program, in versions 2.20.0 and
+  2.21.0, does not start on processors with Intel AMX (Xeon server
+  processors since 2023). The hotspot does not start there, and the error
+  names `kiwi-hotspot-tunnel.service`. CI skips the tunnel test on such
+  machines.
+- **UDP.** DNS works with every exit. Other UDP, for example QUIC and many
+  voice and video calls, has not been tested and does not work through a
+  Tor exit, which carries TCP only. Browsers fall back from QUIC to TCP.
+- **The exposed port is open to local programs.** An exit exposed on
+  `127.0.0.1` without a user name can be used by every program on your
+  computer, not only by the hotspot.
+- **Anonymity is not complete with Tor.** The devices' traffic leaves
+  through Tor, but apps on a phone still send their identifiers and log in
+  to their accounts. A hotspot hides where the traffic comes from, not who
+  the app says you are.
+- **WPA2 with one shared password.** Everyone who knows the password can
+  join, and the devices of one hotspot are not kept separate from each
+  other by kiwi-hotspot.
+- **The state "NOT PROTECTED"** is reported if the access point is found up
+  without the firewall table, for example after someone deleted the table
+  by hand. The service reports it and does not repair it.

@@ -1,0 +1,22 @@
+[Unit]
+Description=Kiwi Hotspot — the root part: access point, firewall and tunnel
+Documentation=https://github.com/derlocke-ng/kiwi-hotspot
+After=dbus.service NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/kiwi-hotspotd
+# always: losing the bus connection ends the process cleanly, and a hotspot
+# whose daemon stayed down could not be stopped from the app. Its firewall
+# table stays in place meanwhile, so clients still cannot go direct.
+Restart=always
+RestartSec=3
+RuntimeDirectory=kiwi-hotspot
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ProtectHome=yes
+PrivateTmp=true
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
