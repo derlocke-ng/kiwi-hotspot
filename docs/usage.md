@@ -59,6 +59,11 @@ kiwi-hotspot status
 
 `kiwi-hotspot devices` lists the Wi-Fi devices that can be an access point.
 
+If Wi-Fi is switched off, the root service switches it on for the hotspot
+and off again when the hotspot stops. A card behind a hardware switch or in
+flight mode cannot be switched on this way; the start then fails and says
+so.
+
 The hotspot does not start with the computer. After a restart you start it
 again.
 

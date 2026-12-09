@@ -71,10 +71,10 @@ kiwi-hotspot changes nothing in kiwi-proxy except through its command:
 
 ## Known gaps
 
-- **Not tested with a real Wi-Fi card.** The firewall, the tunnel and the
-  DNS handling are tested with two containers on a virtual network. The
-  access point itself, on real hardware with a phone, has not been tested
-  so far.
+- **Hardly tested with a real Wi-Fi card.** The firewall, the tunnel and the
+  DNS handling are tested with two containers on a virtual network. On real
+  hardware, starts were tried on one machine and found the two faults fixed
+  in 0.1.3. A hotspot with a phone connected has not been tested.
 - **Processors with Intel AMX.** The tunnel program, in versions 2.20.0 and
   2.21.0, does not start on processors with Intel AMX (Xeon server
   processors since 2023). The hotspot does not start there, and the error

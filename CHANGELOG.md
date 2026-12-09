@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 — unreleased
+
+The first two faults found on a real machine.
+
+- **The hotspot starts when Wi-Fi is switched off.** With Wi-Fi off, the
+  start failed with NetworkManager's "No suitable device found … device eno1
+  not available", which names a network card that has nothing to do with it.
+  The root service now switches Wi-Fi on for the hotspot and off again when
+  the hotspot stops. If the card does not come on (a hardware switch, flight
+  mode), the error says that.
+- **The window keeps the exit and the device you chose.** After a start that
+  failed, the window put the first exit of the list back. Your choice is now
+  remembered from the moment you make it.
+
 ## 0.1.2 — 2026-12-09
 
 - **The window lets you choose the Wi-Fi device.** With more than one Wi-Fi
