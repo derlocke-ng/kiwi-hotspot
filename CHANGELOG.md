@@ -7,6 +7,7 @@
   rose kiwi. Until now it used the network glyph in green. The Flat and
   Night styles in Preferences use the same glyph and colour. If you chose
   another colour or your own file, that stays.
+- The shared kit is 0.1.5, which has the hotspot glyph.
 
 ## 0.1.5 — 2026-12-09
 
