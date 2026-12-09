@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.6 — unreleased
+## 0.1.6 — 2026-12-09
 
 - **Its own icon.** Kiwi Hotspot has an icon of its own in
   [kiwi-icons](https://github.com/derlocke-ng/kiwi-icons): Wi-Fi arcs on a
