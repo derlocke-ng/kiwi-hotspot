@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.5 — unreleased
+
+- **An exit that is already up gets its port.** A hotspot reaches the exit on
+  a port of this computer, which kiwi-proxy only opens when it starts the
+  exit. For an exit that something else had started without that port (a
+  browser in kiwi-fox), the hotspot saved the port and went on: the access
+  point came up, devices joined, and nothing loaded. Now `kiwi-proxy up` is
+  asked every time. It leaves an exit alone that has the port, starts one
+  again that nobody uses, and refuses one that is in use; the hotspot then
+  says so and names the command that restarts it for everyone
+  (`kiwi-proxy up --replace NAME`).
+- **The window keeps up with Kiwi Proxy.** It read the exits once, when it
+  opened, so an exit started afterwards stayed "down" in the window. It now
+  reads them again every 5 seconds, with the hotspot's state.
+- **A note for kiwi-killswitch.** An armed kiwi-killswitch dropped the
+  hotspot's DHCP, so devices joined and got no address. The root service now
+  writes `/run/kiwi-hotspot/firewall.json` while a hotspot runs, and
+  kiwi-killswitch 0.3.1 lets that hotspot through. Security says what is
+  opened.
+- **The port is checked before the access point starts.** If nothing answers
+  on it, the hotspot does not start and says which port.
+
 ## 0.1.4 — 2026-12-09
 
 - **Tested on real hardware, and in the Kiwi catalog.** A hotspot on one
