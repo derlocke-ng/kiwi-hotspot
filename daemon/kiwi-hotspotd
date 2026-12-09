@@ -227,6 +227,37 @@ def ap_devices():
     return found
 
 
+def wifi_enabled():
+    return run(["nmcli", "-t", "-f", "WIFI", "radio"]).stdout.strip() != "disabled"
+
+
+def device_ready(dev):
+    """NetworkManager can activate a connection on it: its state is past
+    'unavailable' (20), which is where a card with the radio off stays."""
+    out = run(["nmcli", "-t", "-f", "GENERAL.STATE", "device", "show", dev]).stdout
+    m = re.search(r"GENERAL\.STATE:(\d+)", out)
+    return bool(m) and int(m.group(1)) >= 30
+
+
+def wifi_on(dev, tries=40):
+    """Switch Wi-Fi on for the hotspot. -> True if it was off before (stop()
+    switches it off again). Without this NetworkManager answers "No suitable
+    device found … device <some other card> not available", which names
+    whichever device it looked at first, not the reason."""
+    was_off = not wifi_enabled()
+    if was_off:
+        log("wi-fi is switched off; switching it on for the hotspot")
+        run(["nmcli", "radio", "wifi", "on"])
+    for _ in range(tries):
+        if device_ready(dev):
+            return was_off
+        subprocess.run(["sleep", "0.25"], check=False)
+    if was_off:
+        run(["nmcli", "radio", "wifi", "off"])
+        raise Refused(f"Wi-Fi is switched off and {dev} did not come on (a hardware switch, or flight mode?)")
+    raise Refused(f"{dev} is not available to NetworkManager (nmcli device shows why)")
+
+
 def write_private(path, text):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -248,6 +279,7 @@ class Hotspot:
     def __init__(self):
         self.cfg = None
         self.error = ""
+        self.radio_was_off = False
         try:
             with open(STATE) as f:
                 self.cfg = json.load(f)  # a restarted daemon finds its hotspot again
@@ -261,6 +293,11 @@ class Hotspot:
         self.stop()
         self.error = ""
         dev = cfg["device"]
+        try:
+            self.radio_was_off = wifi_on(dev)
+        except Refused as exc:
+            self.error = str(exc)
+            raise
         try:
             # 1. the firewall first: no moment in which a client could go direct
             write_private(RULESET, ruleset(dev))
@@ -284,13 +321,14 @@ class Hotspot:
             # 4. the access point last
             write_private(CON_FILE, keyfile(cfg))
             run(["nmcli", "connection", "load", CON_FILE], check=True)
-            run(["nmcli", "connection", "up", CON_NAME], check=True, timeout=60)
+            run(["nmcli", "connection", "up", CON_NAME, "ifname", dev], check=True, timeout=60)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
             detail = (getattr(exc, "stderr", "") or str(exc)).strip().splitlines()
             self.stop()
             self.error = detail[-1] if detail else "could not start"
             raise Refused(f"the hotspot did not start: {self.error}") from None
         public = {k: v for k, v in cfg.items() if k not in ("password", "socks_password")}
+        public["radio_was_off"] = self.radio_was_off
         write_private(STATE, json.dumps(public))
         self.cfg = public
         log(f"hotspot up on {dev}, through 127.0.0.1:{cfg['socks_port']} ({cfg['exit'] or 'exit'})")
@@ -322,6 +360,10 @@ class Hotspot:
         for path in (TUNNEL_CONF, RULESET, STATE):
             if os.path.exists(path):
                 os.unlink(path)
+        # Wi-Fi goes back to off if it was off before the hotspot
+        if self.radio_was_off or (self.cfg or {}).get("radio_was_off"):
+            run(["nmcli", "radio", "wifi", "off"])
+        self.radio_was_off = False
         if self.cfg:
             log(f"hotspot down{f' on {dev}' if dev else ''}")
         self.cfg = None

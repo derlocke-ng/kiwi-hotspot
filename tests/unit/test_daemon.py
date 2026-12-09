@@ -103,3 +103,52 @@ def test_status_without_a_hotspot_is_off():
     h = d.Hotspot.__new__(d.Hotspot)
     h.cfg, h.error = None, "boom"
     assert h.status() == {"state": "off", "error": "boom"}
+
+
+class _Ran:
+    def __init__(self, stdout=""):
+        self.stdout, self.returncode = stdout, 0
+
+
+def _fake_nmcli(monkeypatch, radio, states):
+    """nmcli as the daemon asks it: the radio, then the device's state per call."""
+    calls = []
+
+    def run(cmd, **_kw):
+        calls.append(" ".join(cmd))
+        if cmd[:5] == ["nmcli", "-t", "-f", "WIFI", "radio"]:
+            return _Ran(radio[0] + "\n")
+        if cmd[:4] == ["nmcli", "radio", "wifi", "on"]:
+            radio[0] = "enabled"
+        if cmd[:4] == ["nmcli", "radio", "wifi", "off"]:
+            radio[0] = "disabled"
+        if "GENERAL.STATE" in cmd:
+            code = states.pop(0) if len(states) > 1 else states[0]
+            return _Ran(f"GENERAL.STATE:{code} (x)\n")
+        return _Ran()
+
+    monkeypatch.setattr(d, "run", run)
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: None)
+    return calls
+
+
+def test_wifi_that_is_off_is_switched_on_and_remembered(monkeypatch):
+    radio = ["disabled"]
+    calls = _fake_nmcli(monkeypatch, radio, [20, 20, 30])
+    assert d.wifi_on("wlp4s0") is True
+    assert "nmcli radio wifi on" in calls and radio[0] == "enabled"
+
+
+def test_wifi_that_is_on_is_left_alone(monkeypatch):
+    radio = ["enabled"]
+    calls = _fake_nmcli(monkeypatch, radio, [100])
+    assert d.wifi_on("wlp4s0") is False
+    assert not any("radio wifi o" in c for c in calls)
+
+
+def test_wifi_that_does_not_come_on_is_refused_and_switched_off_again(monkeypatch):
+    radio = ["disabled"]
+    _fake_nmcli(monkeypatch, radio, [20])
+    with pytest.raises(d.Refused, match="switched off"):
+        d.wifi_on("wlp4s0", tries=3)
+    assert radio[0] == "disabled"

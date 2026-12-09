@@ -32,6 +32,7 @@ class Window(Adw.ApplicationWindow):
         geometry.restore(self, INFO)
         self._exits: list[exits.Exit] = []
         self._devices: list[str] = []
+        self._filling = False  # the rows are being filled, not chosen from
         self._busy = False
 
         self.header = header.build(
@@ -75,6 +76,7 @@ class Window(Adw.ApplicationWindow):
         self.device = Adw.ComboRow(
             title="Wi-Fi Device", subtitle="…", model=Gtk.StringList.new(["…"])
         )
+        self.device.connect("notify::selected", lambda *_a: self._on_device_picked())
         for row in (self.ssid, self.password, self.band, self.device):
             net.add(row)
         page.add(net)
@@ -86,7 +88,7 @@ class Window(Adw.ApplicationWindow):
             "Change them in Kiwi Proxy.",
         )
         self.exit_row = Adw.ComboRow(title="Exit", subtitle="…")
-        self.exit_row.connect("notify::selected", lambda *_a: self._show_exit())
+        self.exit_row.connect("notify::selected", lambda *_a: self._on_exit_picked())
         through.add(self.exit_row)
         page.add(through)
 
@@ -134,6 +136,7 @@ class Window(Adw.ApplicationWindow):
 
     def _show_all(self, result) -> None:
         st, found, problem, devices = result
+        self._filling = True
         self._exits = found
         self._devices = devices
         self.device.set_model(Gtk.StringList.new(devices or ["none"]))
@@ -149,8 +152,23 @@ class Window(Adw.ApplicationWindow):
         wanted = st[0].get("exit") or self.store["exit"]
         index = next((i for i, e in enumerate(found) if e.name == wanted), 0)
         self.exit_row.set_selected(index)
+        self._filling = False
         self._show_exit()
         self._show_status(st, problem)
+
+    def _on_exit_picked(self) -> None:
+        """Your choice is kept from the moment you make it, not only after a
+        start that worked: a refresh after a failed start used to put the
+        first exit of the list back."""
+        e = self._selected()
+        if not self._filling and e is not None:
+            self.store.set("exit", e.name)
+        self._show_exit()
+
+    def _on_device_picked(self) -> None:
+        i = self.device.get_selected()
+        if not self._filling and 0 <= i < len(self._devices):
+            self.store.set("device", self._devices[i])
 
     def _show_exit(self) -> None:
         e = self._selected()
