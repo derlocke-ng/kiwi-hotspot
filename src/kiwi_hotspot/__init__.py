@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .kit import AppInfo
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 APP = "kiwi-hotspot"
 # The GTK application's id. The desktop entry and the icon are named after it,
 # which is how GNOME on Wayland connects the window to its entry.
@@ -30,7 +30,7 @@ INFO = AppInfo(
     description="Wi-Fi hotspot whose devices go through one kiwi-proxy exit",
     homepage=HOMEPAGE,
     docs=f"{HOMEPAGE}/blob/main/docs/README.md",
-    glyph="network",
-    stock_colorway="kiwi",
+    glyph="hotspot",
+    stock_colorway=None,
     stock_icon=_DATA / f"{APP_ID}.svg",
 )
