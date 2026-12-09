@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.4 — unreleased
+## 0.1.4 — 2026-12-09
 
 - **Tested on real hardware, and in the Kiwi catalog.** A hotspot on one
   computer with one Wi-Fi card: a phone joined and loaded pages through the
