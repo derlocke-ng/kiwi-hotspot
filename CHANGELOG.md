@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.5 — unreleased
+## 0.1.5 — 2026-12-09
 
 - **An exit that is already up gets its port.** A hotspot reaches the exit on
   a port of this computer, which kiwi-proxy only opens when it starts the
