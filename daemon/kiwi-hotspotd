@@ -40,6 +40,10 @@ RUN = "/run/kiwi-hotspot"
 STATE = f"{RUN}/state.json"
 TUNNEL_CONF = f"{RUN}/tunnel.yml"
 RULESET = f"{RUN}/ruleset.nft"
+# For other firewalls on this machine (kiwi-killswitch reads it): which device
+# is the access point, which is the tunnel, and the clients' network. Written
+# before anything is brought up, removed before anything is taken down.
+FIREWALL = f"{RUN}/firewall.json"
 TUNNEL_BIN = "/usr/local/libexec/kiwi-hotspot/hev-socks5-tunnel"
 TUNNEL_UNIT = "kiwi-hotspot-tunnel.service"
 NM_DIR = "/etc/NetworkManager/system-connections"
@@ -299,6 +303,7 @@ class Hotspot:
             self.error = str(exc)
             raise
         try:
+            write_private(FIREWALL, json.dumps({"device": dev, "tun": TUN, "subnet": f"{AP_NET}.0/24"}))
             # 1. the firewall first: no moment in which a client could go direct
             write_private(RULESET, ruleset(dev))
             run(["nft", "-f", RULESET], check=True)
@@ -346,6 +351,8 @@ class Hotspot:
         """In the order that never opens a path: the access point goes first,
         the firewall last."""
         dev = (self.cfg or {}).get("device", "")
+        if os.path.exists(FIREWALL):
+            os.unlink(FIREWALL)
         run(["nmcli", "connection", "down", CON_NAME])
         run(["nmcli", "connection", "delete", CON_NAME])
         for path in (CON_FILE,):

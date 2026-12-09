@@ -41,6 +41,26 @@ tunnel, then the routing rule, and the access point last. Stopping goes the
 other way round, and the firewall table is removed last. If the root
 service itself stops or is restarted, the table stays in place.
 
+## With kiwi-killswitch
+
+[kiwi-killswitch](https://github.com/derlocke-ng/kiwi-killswitch), when
+armed, drops everything this computer does not send through its VPN. That
+includes what a hotspot needs: handing out addresses, and forwarding the
+devices' packets to the tunnel device. Devices then join the Wi-Fi and get
+no address.
+
+kiwi-killswitch 0.3.1 and later lets a hotspot through. The root service
+writes `/run/kiwi-hotspot/firewall.json` before it starts anything, with
+the access point's device, the tunnel device and the devices' network, and
+removes it when the hotspot stops. kiwi-killswitch reads it and accepts
+DHCP on the access point and forwarding between the access point and the
+tunnel device. The exit's own traffic is still subject to the kill switch:
+if your VPN is down, the exit reaches nothing and the devices get nothing.
+
+With an older kiwi-killswitch, disarm it to use a hotspot.
+
+This is tested in network namespaces, not yet with a real Wi-Fi card.
+
 ## What runs as root
 
 `kiwi-hotspotd` runs as root and has the name `eu.kiwinetwork.Hotspot` on

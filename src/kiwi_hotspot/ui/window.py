@@ -31,6 +31,7 @@ class Window(Adw.ApplicationWindow):
         self.store = Store(INFO, DEFAULTS)
         geometry.restore(self, INFO)
         self._exits: list[exits.Exit] = []
+        self._ticking = False
         self._devices: list[str] = []
         self._filling = False  # the rows are being filled, not chosen from
         self._busy = False
@@ -109,9 +110,36 @@ class Window(Adw.ApplicationWindow):
         self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=6))
 
     def _tick(self) -> bool:
-        if not self._busy:
-            worker.run(self._read_status, self._show_status, lambda _e: None)
+        if not self._busy and not self._ticking:
+            self._ticking = True
+            worker.run(self._read_tick, self._show_tick, self._tick_failed)
         return GLib.SOURCE_CONTINUE
+
+    def _read_tick(self):
+        """The hotspot's state, and the exits again: one may have been
+        started, stopped or made in Kiwi Proxy since the window opened."""
+        st = self._read_status()
+        try:
+            return st, exits.load()
+        except exits.ExitError:
+            return st, None
+
+    def _tick_failed(self, _exc: Exception) -> None:
+        self._ticking = False
+
+    def _show_tick(self, result) -> None:
+        self._ticking = False
+        st, found = result
+        if self._busy:
+            return
+        if found is not None and found != self._exits:
+            if [e.name for e in found] == [e.name for e in self._exits]:
+                self._exits = found  # same list: only what the row says changes
+                self._show_exit()
+            else:
+                self.refresh()  # another list: the row needs its model again
+                return
+        self._show_status(st)
 
     @staticmethod
     def _read_status():

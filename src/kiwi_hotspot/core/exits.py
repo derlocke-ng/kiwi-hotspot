@@ -12,6 +12,7 @@ import json
 import shutil
 import socket
 import subprocess
+import time
 from dataclasses import dataclass
 
 KIWI_PROXY = "kiwi-proxy"
@@ -96,19 +97,48 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def listening(port: int, tries: int = 20) -> bool:
+    """Something answers on 127.0.0.1:PORT. `running` only says the exit's
+    gateway is up, not that it was started with this host port."""
+    for _ in range(tries):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return True
+        except OSError:
+            time.sleep(0.25)
+    return False
+
+
 def prepare(name: str) -> Exit:
     """Make an exit usable for a hotspot with kiwi-proxy's own commands: put
     its SOCKS5 on 127.0.0.1 if it is not there, and bring it up. An exit whose
-    host port is set up differently on purpose is left alone."""
+    host port is set up differently on purpose is left alone.
+
+    `kiwi-proxy up` is asked every time, also for an exit that is up: it hands
+    back a gateway that already has these settings, starts one that nobody
+    uses again with them, and refuses when something else (a browser) is using
+    the exit as it was started. A host port set on a running exit only exists
+    after that."""
     e = find(name)
     if e.port is None:
         if e.why_not and "yet" not in e.why_not:
             raise ExitError(f"{name}: {e.why_not}")
         _run("set", name, "--expose", f"127.0.0.1:{free_port()}")
-        e = find(name)
-    if not e.running or e.port is None:
-        _run("up", name, timeout=300)
-        e = find(name)
+    try:
+        _run("up", name, "--no-measure", timeout=300)
+    except ExitError as exc:
+        if "other settings" in str(exc):
+            raise ExitError(
+                f"{name} is in use as it was started, without the port a hotspot needs. "
+                f"Close what uses it, or restart it for everyone: kiwi-proxy up --replace {name}"
+            ) from None
+        raise
+    e = find(name)
     if not e.usable:
         raise ExitError(f"{name} did not come up (kiwi-proxy up {name})")
+    if not listening(e.port):
+        raise ExitError(
+            f"{name} is up, but nothing answers on 127.0.0.1:{e.port} "
+            f"(kiwi-proxy up --replace {name} starts it again)"
+        )
     return e
