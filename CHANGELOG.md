@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.6 — unreleased
+
+- **Its own icon.** Kiwi Hotspot has an icon of its own in
+  [kiwi-icons](https://github.com/derlocke-ng/kiwi-icons): Wi-Fi arcs on a
+  rose kiwi. Until now it used the network glyph in green. The Flat and
+  Night styles in Preferences use the same glyph and colour. If you chose
+  another colour or your own file, that stays.
+- The shared kit is 0.1.5, which has the hotspot glyph.
+
 ## 0.1.5 — 2026-12-09
 
 - **An exit that is already up gets its port.** A hotspot reaches the exit on

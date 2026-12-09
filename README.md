@@ -13,7 +13,7 @@ It is part of the Kiwi desktop: apps for Linux workstations that
 [kiwi-updater](https://kiwi-network.eu/docs/desktop/kiwi-updater/) installs
 from git catalogs. It has a command, a GTK window and a root service.
 
-- Latest release: **v0.1.5**, in the
+- Latest release: **v0.1.6**, in the
   [Kiwi catalog](https://kiwi-network.eu/docs/desktop/catalogs/). Its firewall
   and tunnel are tested in containers at every change; on real hardware it
   has been tested on one computer with a phone.
