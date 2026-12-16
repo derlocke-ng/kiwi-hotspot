@@ -21,6 +21,10 @@ from git catalogs. It has a command, a GTK window and a root service.
   aarch64. CI tests on Ubuntu 24.04 and a Fedora container.
 - License: GPL-3.0-or-later
 
+> [!NOTE]
+> Made with the help of AI (Anthropic's Claude, GitHub Copilot) and tested before every release.
+> Mistakes can still happen: please [tell us](https://github.com/derlocke-ng/kiwi-hotspot/issues).
+
 ## Install
 
 ```bash
