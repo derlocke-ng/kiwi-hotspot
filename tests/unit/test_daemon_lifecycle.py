@@ -412,6 +412,17 @@ def test_a_hotspot_from_0_1_6_is_stopped_from_its_state_file(m):
     assert "legacy-uuid" not in m.connections and files(m) == []
 
 
+# ──────────────────────────────────────────────────────────────── forwarding
+def test_the_tunnel_device_forwards_and_the_machine_is_left_alone(m):
+    """NetworkManager 1.54+ switches forwarding on for the access point only; a
+    machine with ip_forward 0 then dropped every reply from the tunnel."""
+    h = d.Hotspot()
+    h.start(GOOD)
+    assert m.sysctl[f"net.ipv4.conf.{d.TUN}.forwarding"] == "1"
+    assert not any("ip_forward" in r or "conf.all.forwarding" in r for r in m.ran)
+    h.stop()
+
+
 # ─────────────────────────────────────────────────────── reverse-path filter
 def test_a_loose_or_off_reverse_path_filter_is_left_alone(m):
     for value in ("2", "0"):

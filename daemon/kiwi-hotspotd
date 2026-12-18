@@ -66,6 +66,11 @@ RULE_PREF = "177"
 AP_NET = "10.42.77"
 AP_ADDR = f"{AP_NET}.1"
 TUN_ADDR = "198.18.0.1"
+# The tunnel device's own settings; they go with it. forwarding: the kernel asks
+# the device a packet came in on, and NetworkManager (1.54 and later) switches
+# it on for the access point only, not for the machine, so the replies from the
+# tunnel need it here. rp_filter: see _start.
+TUN_SYSCTLS = (f"net.ipv4.conf.{TUN}.forwarding=1", f"net.ipv4.conf.{TUN}.rp_filter=0")
 MAPDNS_ADDR = "198.18.0.2"
 MAPDNS_NET, MAPDNS_MASK = "100.64.0.0", "255.192.0.0"
 
@@ -485,7 +490,8 @@ class Hotspot:
         # The kernel takes the larger of "all" and the device's value, so the
         # device's own 0 is enough unless "all" is strict. Only then "all" is
         # changed, to loose (2), and put back on stop unless someone changed it.
-        run(["sysctl", "-qw", f"net.ipv4.conf.{TUN}.rp_filter=0"], check=True)
+        for setting in TUN_SYSCTLS:
+            run(["sysctl", "-qw", setting], check=True)
         before = sysctl_get("net.ipv4.conf.all.rp_filter")
         if before == "1":
             self._note(owned, rp_filter_all={"before": "1", "set": "2"})

@@ -26,7 +26,8 @@ check() { if [[ $2 == "$3" ]]; then printf 'ok   %s (%s)\n' "$1" "$2"; else prin
 "$ENGINE" network create --subnet 10.89.77.0/24 "$NET" >/dev/null || exit 1
 "$ENGINE" run -d --rm --name kh-router --network "$NET" --ip 10.89.77.2 \
     --cap-add NET_ADMIN --device /dev/net/tun:/dev/net/tun:rwm --security-opt label=disable \
-    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=0 --sysctl net.ipv4.conf.default.rp_filter=0 \
+    --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv4.conf.all.rp_filter=0 --sysctl net.ipv4.conf.default.rp_filter=2 \
+    --security-opt unmask=/proc/sys \
     -v "$PWD":/src:ro -v "$OUT":/out "$IMAGE" bash /src/tests/tunnel/router.sh >/dev/null || exit 1
 phone="$("$ENGINE" run --rm --name kh-phone --network "$NET" --ip 10.89.77.50 --cap-add NET_ADMIN \
     --security-opt label=disable -e ROUTER=10.89.77.2 -v "$PWD":/src:ro -v "$OUT":/out "$IMAGE" bash /src/tests/tunnel/phone.sh 2>&1)"

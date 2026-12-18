@@ -91,6 +91,11 @@ only once NetworkManager confirms the access point is down. When it does not,
 the stop fails, the firewall and the record stay, and the stop can be tried
 again.
 
+Forwarding is switched on for two devices only, not for the computer:
+NetworkManager does it for the access point, the service for its own tunnel
+device (`net.ipv4.conf.kh-tun.forwarding`), which is gone after a stop. The
+computer's own `net.ipv4.ip_forward` stays as it is.
+
 The kernel uses the larger of `net.ipv4.conf.all.rp_filter` and the tunnel
 device's own value. The service sets the device's value to 0, and changes
 `all` only when it is strict (1), to loose (2), logged, and put back on stop

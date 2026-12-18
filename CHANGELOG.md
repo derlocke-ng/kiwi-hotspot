@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Devices get internet on computers that don't forward by themselves**
+  (`net.ipv4.ip_forward` is 0). NetworkManager 1.54 and later switches
+  forwarding on for the access point only, so every reply from the tunnel was
+  dropped: devices joined, and nothing loaded. The service now switches it on
+  for its own tunnel device. Computers that forward anyway, as with libvirt or
+  Docker, were not affected.
+
 ## 0.2.0 — 2026-12-18
 
 - **Isolate guests:** `start --isolate-guests`, or the switch in the window.
