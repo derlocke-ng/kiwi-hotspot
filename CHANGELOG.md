@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-18
 
 - **Isolate guests:** `start --isolate-guests`, or the switch in the window.
   Devices on the hotspot then can't reach each other (no shared printers,
