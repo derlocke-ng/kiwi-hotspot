@@ -13,6 +13,11 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 ENGINE="${ENGINE:-podman}"
+# The router sets sysctls as the daemon does; /proc/sys is read-only by default.
+case "$(basename "$ENGINE")" in
+    docker) WRITABLE_SYSCTLS=systempaths=unconfined ;;
+    *) WRITABLE_SYSCTLS=unmask=/proc/sys ;;
+esac
 IMAGE="${IMAGE:-registry.fedoraproject.org/fedora:latest}"
 OUT="$(mktemp -d)"; chmod 777 "$OUT"
 NET=kiwi-hotspot-test
@@ -27,7 +32,7 @@ check() { if [[ $2 == "$3" ]]; then printf 'ok   %s (%s)\n' "$1" "$2"; else prin
 "$ENGINE" run -d --rm --name kh-router --network "$NET" --ip 10.89.77.2 \
     --cap-add NET_ADMIN --device /dev/net/tun:/dev/net/tun:rwm --security-opt label=disable \
     --sysctl net.ipv4.ip_forward=0 --sysctl net.ipv4.conf.all.rp_filter=0 --sysctl net.ipv4.conf.default.rp_filter=2 \
-    --security-opt unmask=/proc/sys \
+    --security-opt "$WRITABLE_SYSCTLS" \
     -v "$PWD":/src:ro -v "$OUT":/out "$IMAGE" bash /src/tests/tunnel/router.sh >/dev/null || exit 1
 phone="$("$ENGINE" run --rm --name kh-phone --network "$NET" --ip 10.89.77.50 --cap-add NET_ADMIN \
     --security-opt label=disable -e ROUTER=10.89.77.2 -v "$PWD":/src:ro -v "$OUT":/out "$IMAGE" bash /src/tests/tunnel/phone.sh 2>&1)"
