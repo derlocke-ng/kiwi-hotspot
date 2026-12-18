@@ -24,9 +24,15 @@ def cmd_exits(_a) -> int:
 
 
 def cmd_start(a) -> int:
+    if a.password and a.password_stdin:
+        return _fail("give the password one way: --password or --password-stdin")
     password = a.password
     if a.password_stdin:
+        # Asked for explicitly: an empty line is a mistake in the script, not a
+        # wish for a made-up password nobody would see.
         password = sys.stdin.readline().rstrip("\n")
+        if not password:
+            return _fail("--password-stdin: nothing on stdin")
     made = not password
     if made:
         password = hotspot.new_password()

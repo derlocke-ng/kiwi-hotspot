@@ -58,8 +58,9 @@ class Window(Adw.ApplicationWindow):
             description="What devices see and type to join.",
         )
         self.ssid = Adw.EntryRow(title="Name", text=self.store["ssid"] or hotspot.default_ssid())
-        self.password = Adw.PasswordEntryRow(title="Password (8 to 63 characters)")
+        self.password = Adw.PasswordEntryRow(title=hotspot.password_field(False, False)[0])
         self.password.set_text(hotspot.new_password())
+        self._password_mine = False  # the running network's password is this row's text
         new_pw = Gtk.Button(
             icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER, tooltip_text="New Password"
         )
@@ -231,7 +232,20 @@ class Window(Adw.ApplicationWindow):
         )
         for row in (self.ssid, self.password, self.band, self.device, self.exit_row):
             row.set_sensitive(not on and not self._busy)
+        self._show_password(on)
         self.header.kit_title.set_subtitle("on" if state == "on" else "")
+
+    def _show_password(self, on: bool) -> None:
+        if self._busy:
+            return  # mid-start, the daemon may say "on" before the start returns
+        if not on:
+            self._password_mine = False
+        title, shown = hotspot.password_field(on, self._password_mine)
+        self.password.set_title(title)
+        if not shown:
+            self.password.set_text("")
+        elif not on and not self.password.get_text():
+            self.password.set_text(hotspot.new_password())
 
     # ── acting ────────────────────────────────────────────────────────────
     def on_toggle(self) -> None:
@@ -255,6 +269,7 @@ class Window(Adw.ApplicationWindow):
 
         def done(result) -> None:
             self._busy = False
+            self._password_mine = result is not None
             if result is not None:
                 for key, value in (
                     ("ssid", ssid),

@@ -7,20 +7,11 @@ import socket
 
 from . import daemon, exits
 
-WORDS = (
-    "kiwi",
-    "mango",
-    "papaya",
-    "lychee",
-    "quince",
-    "guava",
-    "melon",
-    "peach",
-    "plum",
-    "fig",
-    "lime",
-    "pear",
-)
+# 32 characters easy to read out and type on a phone: lower case and digits,
+# without 1, l, i and o, which look alike. 20 draws give 100 bits.
+ALPHABET = "abcdefghjkmnpqrstuvwxyz023456789"
+DRAWS = 20
+GROUP = 5
 
 STATES = {
     "on": "On",
@@ -35,8 +26,24 @@ def default_ssid() -> str:
 
 
 def new_password() -> str:
-    """Three words and a number: typed on a phone, 8 to 63 characters."""
-    return "-".join(secrets.choice(WORDS) for _ in range(3)) + f"-{secrets.randbelow(90) + 10}"
+    """20 characters, each drawn on its own (secrets), in groups of five:
+    "k3vqa-9mxdt-…", 23 characters with the dashes, well within WPA2's 8 to 63."""
+    chars = "".join(secrets.choice(ALPHABET) for _ in range(DRAWS))
+    return "-".join(chars[i : i + GROUP] for i in range(0, DRAWS, GROUP))
+
+
+def password_field(on: bool, mine: bool) -> tuple[str, bool]:
+    """What the window's password row says, and whether it shows its text.
+
+    Off: the row holds a proposal for the next start. On, started from this
+    window: the text is the network's password. On, started elsewhere (the
+    command, or before the window opened): the password is not known here, and
+    a fresh proposal must not pass for it."""
+    if not on:
+        return "New Password (8 to 63 characters)", True
+    if mine:
+        return "Password of This Network", True
+    return "Password: Set When It Started, Not Shown Here", False
 
 
 def start(

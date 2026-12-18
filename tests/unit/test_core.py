@@ -41,6 +41,30 @@ def test_a_made_password_fits_wpa2():
         assert 8 <= len(pw) <= 63 and pw.isascii()
 
 
+def test_a_made_password_is_twenty_independent_draws_from_32_characters(monkeypatch):
+    """100 bits: 20 characters, each drawn on its own from 32 that are easy to
+    type on a phone (no capitals, nothing that looks like 1, l, I or O)."""
+    assert len(hotspot.ALPHABET) == 32 == len(set(hotspot.ALPHABET))
+    assert not set(hotspot.ALPHABET) & set("1liIoO")
+    assert all(c.islower() or c.isdigit() for c in hotspot.ALPHABET)
+    draws = []
+
+    def choice(seq):
+        draws.append(seq)
+        return seq[len(draws) % len(seq)]
+
+    monkeypatch.setattr(hotspot.secrets, "choice", choice)
+    pw = hotspot.new_password()
+    assert len(draws) == 20 and all(d == hotspot.ALPHABET for d in draws)
+    groups = pw.split("-")
+    assert [len(g) for g in groups] == [5, 5, 5, 5], "grouped for reading it out"
+    assert all(c in hotspot.ALPHABET for c in "".join(groups))
+
+
+def test_made_passwords_differ():
+    assert len({hotspot.new_password() for _ in range(200)}) == 200
+
+
 def test_describe():
     assert hotspot.describe({"state": "off"}) == "Off"
     assert "boom" in hotspot.describe({"state": "off", "error": "boom"})
@@ -108,3 +132,13 @@ def test_listening_is_about_the_port_itself():
         s.listen()
         assert exits.listening(s.getsockname()[1], tries=1)
     assert not exits.listening(exits.free_port(), tries=1)
+
+
+def test_the_window_never_passes_a_proposal_off_as_the_networks_password():
+    assert hotspot.password_field(on=False, mine=False) == (
+        "New Password (8 to 63 characters)",
+        True,
+    )
+    assert hotspot.password_field(on=True, mine=True) == ("Password of This Network", True)
+    title, shown = hotspot.password_field(on=True, mine=False)
+    assert not shown and "Not Shown" in title
