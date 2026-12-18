@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A refresh that ends after the window closed does nothing.
+
 - **A hotspot borrows the exit's port and gives it back.** With kiwi-proxy
   0.30, start borrows the exit's SOCKS5 on 127.0.0.1 for the session
   (`kiwi-proxy acquire`) instead of saving a host port in the exit and holding

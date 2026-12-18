@@ -104,6 +104,7 @@ class Window(Adw.ApplicationWindow):
         view.add_top_bar(self.header)
         self.set_content(view)
 
+        self._closed = False
         self.connect("close-request", self._on_close)
         self.refresh()
         self._timer = GLib.timeout_add_seconds(REFRESH_SECONDS, self._tick)
@@ -141,6 +142,8 @@ class Window(Adw.ApplicationWindow):
 
     def _show_tick(self, result) -> None:
         self._ticking = False
+        if self._closed:
+            return
         st, found = result
         if self._busy:
             return
@@ -179,6 +182,8 @@ class Window(Adw.ApplicationWindow):
         worker.run(work, self._show_all, lambda exc: self.toast(str(exc)))
 
     def _show_all(self, result) -> None:
+        if self._closed:
+            return
         st, found, problem, devices = result
         self._filling = True
         self._exits = found
@@ -306,6 +311,7 @@ class Window(Adw.ApplicationWindow):
         Preferences(INFO, self.store, self).present(self)
 
     def _on_close(self, *_a) -> bool:
+        self._closed = True  # a read still running answers into nothing
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0
