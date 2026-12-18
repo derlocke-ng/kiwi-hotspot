@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-18
 
 - **Devices get internet on computers that don't forward by themselves**
   (`net.ipv4.ip_forward` is 0). NetworkManager 1.54 and later switches
