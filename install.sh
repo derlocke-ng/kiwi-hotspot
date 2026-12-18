@@ -25,7 +25,7 @@ ICON="$KIWI_PREFIX/share/icons/hicolor/scalable/apps/$DESKTOP_ID.svg"
 
 # ── the root part ─────────────────────────────────────────────────────────
 BUS_NAME=eu.kiwinetwork.Hotspot
-DAEMON=/usr/local/sbin/kiwi-hotspotd
+DAEMON=${KIWI_HOTSPOT_DAEMON:-/usr/local/sbin/kiwi-hotspotd}  # the variable: for the tests
 TUNNEL_DIR=/usr/local/libexec/kiwi-hotspot
 BUS_CONF=/etc/dbus-1/system.d/$BUS_NAME.conf
 UNIT=/etc/systemd/system/kiwi-hotspotd.service
@@ -81,11 +81,22 @@ system_install() {
 
 system_uninstall() {
     [[ $EUID -eq 0 ]] || { echo "install.sh: the system part is removed as root" >&2; exit 1; }
-    # the hotspot down first, through the daemon while it is still there
-    gdbus call --system --dest "$BUS_NAME" --object-path /eu/kiwinetwork/Hotspot \
-        --method "$BUS_NAME.Stop" >/dev/null 2>&1 || true
+    # The hotspot down first, through the daemon while it is still there: it
+    # undoes exactly what it changed. If it cannot (the access point would not
+    # go down), nothing is removed: its firewall stays, and the uninstall can
+    # be run again.
+    if [[ -x "$DAEMON" ]]; then
+        systemctl start kiwi-hotspotd 2>/dev/null || true
+        if ! out="$(gdbus call --system --dest "$BUS_NAME" --object-path /eu/kiwinetwork/Hotspot \
+                --method "$BUS_NAME.Stop" 2>&1)"; then
+            echo "install.sh: the hotspot did not stop, so nothing was removed: ${out##*: }" >&2
+            echo "install.sh: try 'kiwi-hotspot stop', then uninstall again" >&2
+            exit 1
+        fi
+    else
+        nft delete table inet kiwi_hotspot 2>/dev/null || true  # no daemon to do it
+    fi
     systemctl disable --now kiwi-hotspotd 2>/dev/null || true
-    nft delete table inet kiwi_hotspot 2>/dev/null || true
     rm -f "$DAEMON" "$BUS_CONF" "$UNIT" /etc/NetworkManager/system-connections/kiwi-hotspot.nmconnection
     rm -rf "${TUNNEL_DIR:?}" /run/kiwi-hotspot
     systemctl daemon-reload 2>/dev/null || true

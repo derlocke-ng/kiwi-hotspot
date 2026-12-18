@@ -41,13 +41,15 @@ kiwi-hotspot start tor
 | Option | Meaning | Default |
 |---|---|---|
 | `--ssid NAME` | the network's name, 1 to 32 bytes | `kiwi-` and the computer's name |
-| `--password TEXT` | the WPA2 password, 8 to 63 plain characters | a new one is made and printed |
-| `--password-stdin` | read the password from standard input | |
+| `--password TEXT` | the WPA2 password, 8 to 63 plain characters | a new one is made and printed: 20 random characters in groups of five |
+| `--password-stdin` | read the password from standard input; an empty line is refused | |
 | `--band bg` or `--band a` | 2.4 GHz or 5 GHz | `bg` |
 | `--device NAME` | the Wi-Fi device | the first that can be an access point |
 
 A password given with `--password` is visible to other users of the computer
 in the process list while the command runs. `--password-stdin` avoids that.
+A made password is printed once, after the hotspot is up, and kept nowhere
+else.
 
 ```bash
 kiwi-hotspot stop
@@ -89,7 +91,9 @@ button, the network's name, password and band, the Wi-Fi device, and the list
 of exits. **Wi-Fi Device** lists the cards that can be an access point; with
 more than one card you choose here which one becomes the hotspot. The window
 remembers the name, the band, the device and the exit, not the password: each time the
-window opens it suggests a new one. The window refreshes every five seconds.
+window opens it suggests a new one, under **New Password**. While the hotspot runs, the row
+says **Password of This Network** when this window started it; otherwise the password is not
+known to the window and the row stays empty. The window refreshes every five seconds.
 
 ## Troubleshooting
 
@@ -100,6 +104,13 @@ window opens it suggests a new one. The window refreshes every five seconds.
   the admin group named in [Install](install.md#what-is-installed-where).
 - **No device is listed**: the card or its driver cannot be an access
   point, or NetworkManager does not manage it.
+- **"the access point did not go down"**: Stop could not confirm that the
+  access point is off, so its firewall stays and clients still get nothing
+  but the tunnel. Run `kiwi-hotspot stop` again; `nmcli connection show
+  --active` shows whether it is still up. Uninstalling the root part stops
+  at this point too, and removes nothing.
+- **"routing table 177 is in use" or "preference 177 is in use"**: another
+  program uses the routing slots the hotspot needs. Nothing was changed.
 - **A device joins but loads nothing**: the exit is down or cannot connect.
   With a Tor exit, apps that need UDP do not work; see
   [Security](security.md#known-gaps).

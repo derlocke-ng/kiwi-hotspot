@@ -38,7 +38,9 @@ def _call(method: str, params: GLib.Variant | None, reply: str | None, timeout_m
             raise DaemonError("only this machine's admins may run the hotspot") from None
         # the daemon's own message, without D-Bus's prefix
         raise DaemonError(
-            text.split(": ", 2)[-1] if "Refused" in text or "Failed" in text else text
+            text.split(": ", 2)[-1]
+            if any(k in text for k in ("Refused", "Failed", "StillUp"))
+            else text
         ) from None
 
 

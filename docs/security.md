@@ -79,6 +79,23 @@ The Wi-Fi password is written to a NetworkManager connection file that only
 root can read. It is not passed on a command line and not kept in the
 service's state file.
 
+The service changes only what it records, and undoes exactly that. Before
+each change it writes what it is about to do to `/run/kiwi-hotspot/owned.json`
+(root only): its NetworkManager connection's UUID, the device, its routing
+rule and route, its firewall table, the tunnel unit, whether it switched
+Wi-Fi on, and any setting it changed with its value before. A stop, a failed
+start and a restarted service undo that record and nothing else: another
+program's rule at preference 177 or route in table 177 makes the start refuse
+before anything changes. The access point goes down first; its firewall goes
+only once NetworkManager confirms the access point is down. When it does not,
+the stop fails, the firewall and the record stay, and the stop can be tried
+again.
+
+The kernel uses the larger of `net.ipv4.conf.all.rp_filter` and the tunnel
+device's own value. The service sets the device's value to 0, and changes
+`all` only when it is strict (1), to loose (2), logged, and put back on stop
+unless someone changed it meanwhile.
+
 The tunnel program runs as its own systemd unit,
 `kiwi-hotspot-tunnel.service`. It is root with one capability,
 `CAP_NET_ADMIN`, a read-only file system, no home directories and no device

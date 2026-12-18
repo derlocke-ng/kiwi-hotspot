@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Stop undoes exactly what start did.** The root service records each change
+  before it makes it (its connection's UUID, its rule and route, its firewall,
+  the tunnel, the radio, any setting and its value before) and a stop, a failed
+  start or a restarted service undo that record. It no longer deletes every
+  rule at preference 177 or flushes table 177, and refuses to start, changing
+  nothing, when another program uses them.
+- **Protection stays until the access point is down.** If NetworkManager does
+  not confirm it, Stop fails and can be tried again; the firewall stays. The
+  uninstall stops there too instead of removing the service.
+- **The reverse-path filter is left alone** unless it is strict, which breaks
+  the tunnel; then it is set to loose and put back on stop.
+- **Made passwords are 20 random characters** from 32 that are easy to type on
+  a phone, in groups of five (100 bits), instead of three words from a list of
+  twelve and a number. `--password-stdin` with nothing on stdin is refused.
+  A reopened window no longer shows a new suggestion as if it were the running
+  network's password.
+
 ## 0.1.6 — 2026-12-09
 
 - **Its own icon.** Kiwi Hotspot has an icon of its own in

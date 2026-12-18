@@ -31,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 
 BUS_NAME = "eu.kiwinetwork.Hotspot"
 OBJ_PATH = "/eu/kiwinetwork/Hotspot"
@@ -38,6 +39,11 @@ IFACE = BUS_NAME
 
 RUN = "/run/kiwi-hotspot"
 STATE = f"{RUN}/state.json"
+# What this daemon changed on the machine, written *before* each change, so a
+# stop, a failed start or a restarted daemon undoes exactly that and nothing of
+# anyone else's: the connection's UUID, the exact route and rule, the radio,
+# a sysctl and its value before.
+OWNED = f"{RUN}/owned.json"
 TUNNEL_CONF = f"{RUN}/tunnel.yml"
 RULESET = f"{RUN}/ruleset.nft"
 # For other firewalls on this machine (kiwi-killswitch reads it): which device
@@ -133,13 +139,15 @@ def clean_config(raw, devices):
 
 
 # ── the three files the daemon writes ──────────────────────────────────────
-def keyfile(cfg):
+def keyfile(cfg, con_uuid=""):
     """NetworkManager's connection, as a keyfile: the password never goes on a
-    command line, where every user could read it."""
+    command line, where every user could read it. Its UUID is chosen here, so
+    the daemon takes down and deletes exactly its own connection."""
     esc = lambda s: s.replace("\\", "\\\\").replace(";", "\\;")  # noqa: E731 - keyfile escapes
+    uuid_line = f"uuid={con_uuid}\n" if con_uuid else ""
     return f"""[connection]
 id={CON_NAME}
-type=wifi
+{uuid_line}type=wifi
 interface-name={cfg["device"]}
 autoconnect=false
 
@@ -279,107 +287,291 @@ def clients(device):
     return sum(1 for line in r.stdout.splitlines() if line.startswith("Station "))
 
 
+class StillUp(Exception):
+    """The access point could not be confirmed down: everything that protects
+    it stays in place, and the stop can be tried again."""
+
+
+def load_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def remove(path):
+    if os.path.exists(path):
+        os.unlink(path)
+
+
+def tun_exists():
+    return os.path.exists(f"/sys/class/net/{TUN}")
+
+
+def ap_active(con_uuid):
+    """Is our connection active? None when NetworkManager does not answer:
+    not knowing is not "down"."""
+    r = run(["nmcli", "-t", "-f", "UUID,NAME", "connection", "show", "--active"])
+    if r.returncode != 0:
+        return None
+    for line in r.stdout.splitlines():
+        uid, _, name = line.partition(":")
+        if (con_uuid and uid == con_uuid) or (not con_uuid and name == CON_NAME):
+            return True
+    return False
+
+
+def sysctl_get(key):
+    r = run(["sysctl", "-n", key])
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def our_route_line(line):
+    """The route only this daemon makes: through its own tunnel device."""
+    return line.split()[:3] == ["default", "dev", TUN]
+
+
+def our_rule_line(line, devices):
+    """The rule only this daemon makes: a Wi-Fi card's packets into its table."""
+    m = re.search(r"\biif (\S+) lookup (\S+)", line)
+    return bool(m) and m.group(2) == ROUTE_TABLE and m.group(1) in devices
+
+
+def clear_leftovers(devices):
+    """A route through our tunnel device and our rule, left by a daemon that
+    died without its record: ours by construction, so they go."""
+    for line in run(["ip", "route", "show", "table", ROUTE_TABLE]).stdout.splitlines():
+        if our_route_line(line):
+            log("removing a route of an earlier hotspot")
+            run(["ip", "route", "del", "default", "dev", TUN, "table", ROUTE_TABLE])
+    for line in run(["ip", "rule", "show", "pref", RULE_PREF]).stdout.splitlines():
+        if our_rule_line(line, devices):
+            iif = re.search(r"\biif (\S+)", line).group(1)
+            log("removing a routing rule of an earlier hotspot")
+            run(["ip", "rule", "del", "iif", iif, "lookup", ROUTE_TABLE, "pref", RULE_PREF])
+
+
+def conflicts():
+    """What of someone else's sits where the hotspot would go: then nothing is
+    changed, rather than taking it over or removing it."""
+    found = []
+    for line in run(["ip", "rule", "show", "pref", RULE_PREF]).stdout.strip().splitlines():
+        found.append(f"routing rule preference {RULE_PREF} is in use ({line.strip()})")
+    for line in run(["ip", "route", "show", "table", ROUTE_TABLE]).stdout.strip().splitlines():
+        found.append(f"routing table {ROUTE_TABLE} is in use ({line.strip()})")
+    for line in run(["nmcli", "-t", "-f", "UUID,NAME", "connection", "show"]).stdout.splitlines():
+        _uid, _, name = line.partition(":")
+        if name == CON_NAME and not os.path.exists(CON_FILE):
+            found.append(f"a NetworkManager connection named {CON_NAME} is not this daemon's")
+    return found
+
+
 class Hotspot:
     def __init__(self):
-        self.cfg = None
+        self.cfg = load_json(STATE)  # a restarted daemon finds its hotspot again
         self.error = ""
-        self.radio_was_off = False
-        try:
-            with open(STATE) as f:
-                self.cfg = json.load(f)  # a restarted daemon finds its hotspot again
-        except (OSError, ValueError):
-            pass
+        owned = self.owned()
+        if owned and not owned.get("started"):
+            # A start that never finished (the daemon died in it): undo it.
+            log("an interrupted start is undone")
+            try:
+                self._release(owned)
+            except StillUp as exc:
+                self.error = str(exc)
+                log(f"could not undo it: {exc}")
 
+    # ── what we changed ────────────────────────────────────────────────────
+    def owned(self):
+        """The record of what this daemon changed. A hotspot started by 0.1.6
+        has none; its state file says what it was."""
+        owned = load_json(OWNED)
+        if owned is not None:
+            return owned
+        if self.cfg:
+            dev = self.cfg.get("device", "")
+            return {
+                "device": dev, "started": True, "legacy": True,
+                "radio_was_off": bool(self.cfg.get("radio_was_off")),
+                "firewall_json": True, "nft": True, "unit": True,
+                "route": True, "rule": {"iif": dev}, "connection": "",
+            }
+        return {}
+
+    def _note(self, owned, **changes):
+        owned.update(changes)
+        write_private(OWNED, json.dumps(owned))
+
+    # ── start ──────────────────────────────────────────────────────────────
     def start(self, raw):
-        cfg = clean_config(raw, ap_devices())
+        devices = ap_devices()
+        cfg = clean_config(raw, devices)
         if not os.access(TUNNEL_BIN, os.X_OK):
             raise Refused(f"the tunnel program is missing ({TUNNEL_BIN}); reinstall kiwi-hotspot")
-        self.stop()
+        try:
+            self.stop()
+        except StillUp as exc:
+            raise Refused(f"the hotspot that runs could not be stopped: {exc}") from None
         self.error = ""
         dev = cfg["device"]
+        clear_leftovers(devices)
+        found = conflicts()
+        if found:
+            raise Refused("; ".join(found) + " — nothing was changed")
+        owned = {"device": dev, "started": False}
+        self._note(owned)
         try:
-            self.radio_was_off = wifi_on(dev)
+            self._bring_up(cfg, owned)
         except Refused as exc:
             self.error = str(exc)
+            self._undo_start(owned)
             raise
-        try:
-            write_private(FIREWALL, json.dumps({"device": dev, "tun": TUN, "subnet": f"{AP_NET}.0/24"}))
-            # 1. the firewall first: no moment in which a client could go direct
-            write_private(RULESET, ruleset(dev))
-            run(["nft", "-f", RULESET], check=True)
-            # 2. the tunnel, with nothing but the right to configure the network
-            write_private(TUNNEL_CONF, tunnel_config(cfg))
-            run(["systemd-run", "--quiet", "--collect", f"--unit={TUNNEL_UNIT}",
-                 "-p", "CapabilityBoundingSet=CAP_NET_ADMIN", "-p", "AmbientCapabilities=CAP_NET_ADMIN",
-                 "-p", "NoNewPrivileges=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
-                 "-p", "PrivateTmp=yes", "-p", "DevicePolicy=closed", "-p", "DeviceAllow=/dev/net/tun rw",
-                 "-p", "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX",
-                 "-p", "Restart=on-failure", "-p", "RestartSec=2",
-                 TUNNEL_BIN, TUNNEL_CONF], check=True)
-            self._wait_for_tun()
-            # 3. clients' packets take the tunnel's routing table, and only they
-            run(["ip", "link", "set", TUN, "up"], check=True)
-            run(["ip", "route", "replace", "default", "dev", TUN, "table", ROUTE_TABLE], check=True)
-            run(["ip", "rule", "add", "iif", dev, "lookup", ROUTE_TABLE, "pref", RULE_PREF], check=True)
-            for key in ("all", TUN):
-                run(["sysctl", "-qw", f"net.ipv4.conf.{key}.rp_filter=0"])
-            # 4. the access point last
-            write_private(CON_FILE, keyfile(cfg))
-            run(["nmcli", "connection", "load", CON_FILE], check=True)
-            run(["nmcli", "connection", "up", CON_NAME, "ifname", dev], check=True, timeout=60)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
             detail = (getattr(exc, "stderr", "") or str(exc)).strip().splitlines()
-            self.stop()
             self.error = detail[-1] if detail else "could not start"
+            self._undo_start(owned)
             raise Refused(f"the hotspot did not start: {self.error}") from None
         public = {k: v for k, v in cfg.items() if k not in ("password", "socks_password")}
-        public["radio_was_off"] = self.radio_was_off
+        public["radio_was_off"] = bool(owned.get("radio_was_off"))
         write_private(STATE, json.dumps(public))
         self.cfg = public
+        self._note(owned, started=True)
         log(f"hotspot up on {dev}, through 127.0.0.1:{cfg['socks_port']} ({cfg['exit'] or 'exit'})")
+
+    def _undo_start(self, owned):
+        try:
+            self._release(owned)
+        except StillUp as exc:
+            self.error += f"; {exc}"
+
+    def _bring_up(self, cfg, owned):
+        """Each change is recorded before it is made: whatever fails, the record
+        says what to undo."""
+        dev = cfg["device"]
+        if not wifi_enabled():
+            self._note(owned, radio_was_off=True)
+        wifi_on(dev)
+        # 1. the note for other firewalls, then our firewall: no moment in which
+        #    a client could go direct
+        self._note(owned, firewall_json=True)
+        write_private(FIREWALL, json.dumps({"device": dev, "tun": TUN, "subnet": f"{AP_NET}.0/24"}))
+        write_private(RULESET, ruleset(dev))
+        self._note(owned, nft=True)
+        run(["nft", "-f", RULESET], check=True)
+        # 2. the tunnel, with nothing but the right to configure the network
+        write_private(TUNNEL_CONF, tunnel_config(cfg))
+        self._note(owned, unit=True)
+        run(["systemd-run", "--quiet", "--collect", f"--unit={TUNNEL_UNIT}",
+             "-p", "CapabilityBoundingSet=CAP_NET_ADMIN", "-p", "AmbientCapabilities=CAP_NET_ADMIN",
+             "-p", "NoNewPrivileges=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
+             "-p", "PrivateTmp=yes", "-p", "DevicePolicy=closed", "-p", "DeviceAllow=/dev/net/tun rw",
+             "-p", "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX",
+             "-p", "Restart=on-failure", "-p", "RestartSec=2",
+             TUNNEL_BIN, TUNNEL_CONF], check=True)
+        self._wait_for_tun()
+        # 3. clients' packets take the tunnel's routing table, and only they;
+        #    `add`, not `replace`: what is there is someone else's (conflicts())
+        run(["ip", "link", "set", TUN, "up"], check=True)
+        self._note(owned, route=True)
+        run(["ip", "route", "add", "default", "dev", TUN, "table", ROUTE_TABLE], check=True)
+        self._note(owned, rule={"iif": dev})
+        run(["ip", "rule", "add", "iif", dev, "lookup", ROUTE_TABLE, "pref", RULE_PREF], check=True)
+        # Replies from the tunnel device come from addresses the main table
+        # routes elsewhere; strict reverse-path filtering (1) would drop them.
+        # The kernel takes the larger of "all" and the device's value, so the
+        # device's own 0 is enough unless "all" is strict. Only then "all" is
+        # changed, to loose (2), and put back on stop unless someone changed it.
+        run(["sysctl", "-qw", f"net.ipv4.conf.{TUN}.rp_filter=0"], check=True)
+        before = sysctl_get("net.ipv4.conf.all.rp_filter")
+        if before == "1":
+            self._note(owned, rp_filter_all={"before": "1", "set": "2"})
+            run(["sysctl", "-qw", "net.ipv4.conf.all.rp_filter=2"], check=True)
+            log("net.ipv4.conf.all.rp_filter was strict (1); set to loose (2) while the hotspot runs")
+        # 4. the access point last
+        con_uuid = str(uuid.uuid4())
+        self._note(owned, connection=con_uuid)
+        write_private(CON_FILE, keyfile(cfg, con_uuid))
+        run(["nmcli", "connection", "load", CON_FILE], check=True)
+        run(["nmcli", "connection", "up", "uuid", con_uuid, "ifname", dev], check=True, timeout=60)
 
     def _wait_for_tun(self):
         for _ in range(50):
-            if os.path.exists(f"/sys/class/net/{TUN}"):
+            if tun_exists():
                 return
             if run(["systemctl", "is-failed", "--quiet", TUNNEL_UNIT]).returncode == 0:
                 break
             subprocess.run(["sleep", "0.1"], check=False)
         raise OSError(f"the tunnel program did not start; see journalctl -u {TUNNEL_UNIT}")
 
+    # ── stop ───────────────────────────────────────────────────────────────
     def stop(self):
-        """In the order that never opens a path: the access point goes first,
-        the firewall last."""
-        dev = (self.cfg or {}).get("device", "")
-        if os.path.exists(FIREWALL):
-            os.unlink(FIREWALL)
-        run(["nmcli", "connection", "down", CON_NAME])
-        run(["nmcli", "connection", "delete", CON_NAME])
-        for path in (CON_FILE,):
-            if os.path.exists(path):
-                os.unlink(path)
-        while run(["ip", "rule", "del", "pref", RULE_PREF]).returncode == 0:
-            pass
-        run(["ip", "route", "flush", "table", ROUTE_TABLE])
-        run(["systemctl", "stop", TUNNEL_UNIT])
-        run(["systemctl", "reset-failed", TUNNEL_UNIT])
-        run(["nft", "delete", "table", "inet", TABLE])
-        for path in (TUNNEL_CONF, RULESET, STATE):
-            if os.path.exists(path):
-                os.unlink(path)
-        # Wi-Fi goes back to off if it was off before the hotspot
-        if self.radio_was_off or (self.cfg or {}).get("radio_was_off"):
-            run(["nmcli", "radio", "wifi", "off"])
-        self.radio_was_off = False
-        if self.cfg:
-            log(f"hotspot down{f' on {dev}' if dev else ''}")
+        """Undo what this daemon changed, in the order that never opens a path:
+        the access point goes first, and only once it is confirmed down does its
+        protection go. A second stop finds nothing to do."""
+        owned = self.owned()
+        if not owned:
+            self.cfg = None
+            return
+        dev = owned.get("device", "")
+        self._release(owned)
         self.cfg = None
+        log(f"hotspot down{f' on {dev}' if dev else ''}")
+
+    def _release(self, owned):
+        # The note for other firewalls goes first: they close what it opened.
+        remove(FIREWALL)
+        con = owned.get("connection")
+        if con is not None:
+            down = ["nmcli", "connection", "down"] + (["uuid", con] if con else [CON_NAME])
+            run(down, timeout=60)
+            for _ in range(20):
+                state = ap_active(con)
+                if state is False:
+                    break
+                subprocess.run(["sleep", "0.25"], check=False)
+            else:
+                # Still up, or NetworkManager not answering: keep the firewall,
+                # the tunnel and the record; Stop can be tried again.
+                raise StillUp("the access point did not go down; its firewall stays and Stop can be tried again")
+            run(["nmcli", "connection", "delete"] + (["uuid", con] if con else [CON_NAME]))
+            remove(CON_FILE)
+        rule = owned.get("rule")
+        if rule:
+            # exactly our rule; another one at this preference is not ours
+            run(["ip", "rule", "del", "iif", rule["iif"], "lookup", ROUTE_TABLE, "pref", RULE_PREF])
+        if owned.get("route"):
+            run(["ip", "route", "del", "default", "dev", TUN, "table", ROUTE_TABLE])
+        if owned.get("unit"):
+            run(["systemctl", "stop", TUNNEL_UNIT])
+            run(["systemctl", "reset-failed", TUNNEL_UNIT])
+        if owned.get("nft"):
+            run(["nft", "delete", "table", "inet", TABLE])
+        rp = owned.get("rp_filter_all")
+        if rp:
+            now = sysctl_get("net.ipv4.conf.all.rp_filter")
+            if now == rp["set"]:
+                run(["sysctl", "-qw", f"net.ipv4.conf.all.rp_filter={rp['before']}"])
+            else:
+                log(f"net.ipv4.conf.all.rp_filter is {now} now, not the hotspot's {rp['set']}: left as it is")
+        if owned.get("legacy"):
+            log("a hotspot from kiwi-hotspot 0.1.6: net.ipv4.conf.all.rp_filter was not recorded and is left as it is")
+        # Wi-Fi goes back to off if it was off before the hotspot
+        if owned.get("radio_was_off"):
+            run(["nmcli", "radio", "wifi", "off"])
+        for path in (TUNNEL_CONF, RULESET, STATE, OWNED):
+            remove(path)
 
     def status(self):
         if not self.cfg:
-            return {"state": "off", "error": self.error}
+            st = {"state": "off", "error": self.error}
+            owned = self.owned()
+            if owned.get("connection") is not None and owned.get("started") is not False:
+                # Stop failed and the access point may still be up: say so.
+                st["state"] = "blocked" if ap_active(owned.get("connection")) else "off"
+            return st
         dev = self.cfg["device"]
-        ap_up = CON_NAME in run(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).stdout.split()
+        owned = self.owned()
+        ap_up = ap_active(owned.get("connection", ""))
         tun_up = tunnel_active()
         rules = run(["nft", "list", "table", "inet", TABLE]).returncode == 0
         if ap_up and tun_up and rules:
@@ -388,6 +580,8 @@ class Hotspot:
             state = "blocked"  # the tunnel is down: clients are connected and get nothing
         elif ap_up:
             state = "unprotected"  # must not happen; said loudly if it does
+        elif ap_up is None:
+            state = "blocked" if rules else "unprotected"  # not known: never "off"
         else:
             state = "off"
         return {"state": state, "ssid": self.cfg["ssid"], "device": dev, "band": self.cfg["band"],
@@ -425,6 +619,9 @@ def main():
             conn.emit_signal(None, OBJ_PATH, IFACE, "Changed", None)
         except Refused as exc:
             invocation.return_dbus_error(f"{IFACE}.Refused", str(exc))
+        except StillUp as exc:
+            conn.emit_signal(None, OBJ_PATH, IFACE, "Changed", None)
+            invocation.return_dbus_error(f"{IFACE}.StillUp", str(exc))
         except Exception as exc:  # noqa: BLE001 - a daemon answers, it does not die
             log(f"error in {method}: {exc}")
             invocation.return_dbus_error(f"{IFACE}.Failed", "internal error; see journalctl -u kiwi-hotspotd")
