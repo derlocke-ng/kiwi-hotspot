@@ -103,8 +103,12 @@ except `/dev/net/tun`. The binary comes from its upstream release page and
 is installed only when its SHA-256 matches the pinned one; see
 [Install](install.md#the-tunnel-program).
 
-kiwi-hotspot changes nothing in kiwi-proxy except through its command:
-`kiwi-proxy set NAME --expose` and `kiwi-proxy up NAME`, run as you.
+kiwi-hotspot changes nothing in kiwi-proxy's saved settings. It borrows a port
+for the session with `kiwi-proxy acquire NAME --for kiwi-hotspot` and gives it
+back with `kiwi-proxy relinquish`, run as you; the handle is kept in
+`~/.local/state/kiwi-hotspot/session.json` (yours only). An exit in use is
+never restarted for a hotspot, and a port is given back only once the access
+point is confirmed down.
 
 ## Known gaps
 
@@ -117,12 +121,16 @@ kiwi-hotspot changes nothing in kiwi-proxy except through its command:
   processors since 2023). The hotspot does not start there, and the error
   names `kiwi-hotspot-tunnel.service`. CI skips the tunnel test on such
   machines.
-- **UDP.** DNS works with every exit. Other UDP, for example QUIC and many
-  voice and video calls, has not been tested and does not work through a
-  Tor exit, which carries TCP only. Browsers fall back from QUIC to TCP.
-- **The exposed port is open to local programs.** An exit exposed on
-  `127.0.0.1` without a user name can be used by every program on your
-  computer, not only by the hotspot.
+- **DNS and other UDP.** DNS works with every exit: the tunnel program
+  answers the devices' lookups itself and hands the *names* to the exit, so
+  the exit resolves them. Other UDP, for example QUIC and many voice and video
+  calls, does not pass. The hotspot reaches the exit through its SOCKS5 port,
+  whose forwarder offers TCP connections (CONNECT) only, also for a VPN exit
+  that carries UDP for the containers inside it. Browsers fall back from QUIC
+  to TCP.
+- **The port is open to local programs.** A port on `127.0.0.1` without a user
+  name, borrowed or the exit's own, can be used by every program on your
+  computer, not only by the hotspot, while it is there.
 - **Anonymity is not complete with Tor.** The devices' traffic leaves
   through Tor, but apps on a phone still send their identifiers and log in
   to their accounts. A hotspot hides where the traffic comes from, not who

@@ -26,11 +26,23 @@ Blocklists and DNS are the exit's settings in kiwi-proxy. kiwi-hotspot has
 no blocker of its own.
 
 A hotspot needs the exit's SOCKS5 port on `127.0.0.1` of your computer.
-kiwi-proxy calls this *exposing* the exit. If the exit is not exposed,
-`kiwi-hotspot start` runs `kiwi-proxy set NAME --expose 127.0.0.1:PORT`
-with a free port. If the exit is down, it runs `kiwi-proxy up NAME`. An exit
-that is exposed on another address, or with a user name, is left as it is
-and the start is refused with the reason.
+`kiwi-hotspot start` borrows one from kiwi-proxy for as long as the hotspot
+runs (`kiwi-proxy acquire`, kiwi-proxy 0.30 or later):
+
+- An exit with a port of its own on `127.0.0.1` and no user name is used as
+  it is.
+- Any other exit gets a port for the session only. Nothing in the exit's
+  settings changes, so nothing reaches a snapshot. A browser or box can use
+  the same exit meanwhile.
+- An exit that something already uses (a browser, a box) without such a port
+  is refused rather than restarted under it. So is one whose port is set up
+  differently on purpose (another address, a user name).
+
+`kiwi-hotspot stop` gives the port back once the access point is down, and
+stops the exit only if borrowing started it and nothing else uses it. After a
+crash, the next start, status or window gives it back. With a kiwi-proxy older
+than 0.30, only an exit with a port of its own can be used; the start says how
+to give it one, if you want that.
 
 ## Start and stop
 

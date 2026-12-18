@@ -13,6 +13,10 @@ class DaemonError(RuntimeError):
     pass
 
 
+class DaemonTimeout(DaemonError):
+    """No reply in time: the call may or may not have happened. Ask status()."""
+
+
 def _call(method: str, params: GLib.Variant | None, reply: str | None, timeout_ms: int = 90_000):
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -34,6 +38,8 @@ def _call(method: str, params: GLib.Variant | None, reply: str | None, timeout_m
                 "the root part of kiwi-hotspot is not running (kiwi install kiwi-hotspot installs it; "
                 "then: systemctl status kiwi-hotspotd)"
             ) from None
+        if "Timeout" in text or "NoReply" in text:
+            raise DaemonTimeout(f"the root part did not answer in time ({method})") from None
         if "AccessDenied" in text:
             raise DaemonError("only this machine's admins may run the hotspot") from None
         # the daemon's own message, without D-Bus's prefix

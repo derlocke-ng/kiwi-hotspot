@@ -1,9 +1,12 @@
 """The kiwi-proxy exits a hotspot can go through, asked of kiwi-proxy's own
-command. kiwi-hotspot changes nothing in kiwi-proxy: an exit is made, set up
-and brought up there, as for kiwi-fox and kiwi-custodia.
+command. kiwi-hotspot changes nothing in kiwi-proxy's saved settings.
 
-A hotspot needs the exit's SOCKS5 on this machine's loopback, which kiwi-proxy
-calls *exposing* the exit: `kiwi-proxy set NAME --expose 127.0.0.1:PORT`.
+A hotspot needs the exit's SOCKS5 on this machine's loopback. kiwi-proxy 0.30
+lends one for the session (`kiwi-proxy acquire EXIT --for kiwi-hotspot`): an
+exit with a loopback port of its own is used as it is, any other gets a port
+nothing saves, and `relinquish` gives it back. With an older kiwi-proxy only an
+exit with a loopback port of its own can be used; making one is the user's
+choice (`kiwi-proxy set NAME --expose 127.0.0.1:PORT`), never made here.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import time
 from dataclasses import dataclass
 
 KIWI_PROXY = "kiwi-proxy"
+OWNER = "kiwi-hotspot"
 
 
 class ExitError(RuntimeError):
@@ -30,6 +34,7 @@ class Exit:
     port: int | None  # the loopback SOCKS5 port, when exposed there without a user
     blocklists: tuple[str, ...]
     why_not: str = ""  # why a hotspot cannot use it as it is
+    needs_port: bool = False  # it has no host port yet: kiwi-proxy lends one
 
     @property
     def usable(self) -> bool:
@@ -57,9 +62,9 @@ def parse(entry: dict) -> Exit:
     ep = entry.get("endpoint") or {}
     kind = ep.get("module") or ("direct" if ep.get("host") == "direct" else "proxy")
     expose = entry.get("expose")
-    port, why = None, ""
+    port, why, needs = None, "", False
     if not expose:
-        why = "not on this machine's loopback yet"
+        why, needs = "no port on this machine yet; one is lent while the hotspot runs", True
     elif expose.get("bind", "127.0.0.1") not in ("127.0.0.1", "localhost"):
         why = "its host port is not on 127.0.0.1"
     elif expose.get("username"):
@@ -73,6 +78,7 @@ def parse(entry: dict) -> Exit:
         port=port,
         blocklists=tuple((entry.get("dns") or {}).get("blocklists") or ()),
         why_not=why,
+        needs_port=needs,
     )
 
 
@@ -109,36 +115,75 @@ def listening(port: int, tries: int = 20) -> bool:
     return False
 
 
-def prepare(name: str) -> Exit:
-    """Make an exit usable for a hotspot with kiwi-proxy's own commands: put
-    its SOCKS5 on 127.0.0.1 if it is not there, and bring it up. An exit whose
-    host port is set up differently on purpose is left alone.
+@dataclass(frozen=True)
+class Lent:
+    """An exit's SOCKS5 on 127.0.0.1:port for this hotspot. `handle` is None when
+    nothing was lent (an older kiwi-proxy, the exit's own port used as it is)."""
 
-    `kiwi-proxy up` is asked every time, also for an exit that is up: it hands
-    back a gateway that already has these settings, starts one that nobody
-    uses again with them, and refuses when something else (a browser) is using
-    the exit as it was started. A host port set on a running exit only exists
-    after that."""
+    handle: str | None
+    exit_id: str
+    name: str
+    port: int
+    mode: str
+
+
+_ACQUIRE: bool | None = None
+
+
+def can_acquire() -> bool:
+    """Does this kiwi-proxy lend ports (0.30 and later)?"""
+    global _ACQUIRE
+    if _ACQUIRE is None:
+        try:
+            r = subprocess.run([KIWI_PROXY, "acquire", "--help"], capture_output=True, timeout=30)
+            _ACQUIRE = r.returncode == 0
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            _ACQUIRE = False
+    return _ACQUIRE
+
+
+def acquire(name: str) -> Lent:
+    """The exit's SOCKS5 on this machine's loopback for the session, checked:
+    on 127.0.0.1, ready, answering. Busy or incompatible exits are refused by
+    kiwi-proxy, never restarted under their users."""
+    if not can_acquire():
+        return _own_port(name)
+    try:
+        got = json.loads(_run("acquire", name, "--for", OWNER, "--json", timeout=300))
+    except ValueError:
+        raise ExitError("kiwi-proxy acquire did not answer with JSON") from None
+    host, _, port = str(got.get("listener", "")).rpartition(":")
+    if host != "127.0.0.1" or not port.isdigit() or not got.get("ready"):
+        relinquish(got.get("handle"))
+        raise ExitError(f"{name}: kiwi-proxy lent no usable port ({got.get('listener')})")
+    lent = Lent(
+        got["handle"], got["exit_id"], got.get("exit", name), int(port), got.get("mode", "")
+    )
+    if not listening(lent.port):
+        relinquish(lent.handle)
+        raise ExitError(f"{name} is up, but nothing answers on 127.0.0.1:{lent.port}")
+    return lent
+
+
+def relinquish(handle: str | None) -> None:
+    if handle:
+        _run("relinquish", handle, "--for", OWNER, "--json")
+
+
+def _own_port(name: str) -> Lent:
+    """An older kiwi-proxy: the exit's own loopback port, as it is, nothing
+    changed. Without one, say what the user can set up once."""
     e = find(name)
     if e.port is None:
-        if e.why_not and "yet" not in e.why_not:
-            raise ExitError(f"{name}: {e.why_not}")
-        _run("set", name, "--expose", f"127.0.0.1:{free_port()}")
-    try:
-        _run("up", name, "--no-measure", timeout=300)
-    except ExitError as exc:
-        if "other settings" in str(exc):
-            raise ExitError(
-                f"{name} is in use as it was started, without the port a hotspot needs. "
-                f"Close what uses it, or restart it for everyone: kiwi-proxy up --replace {name}"
-            ) from None
-        raise
-    e = find(name)
-    if not e.usable:
-        raise ExitError(f"{name} did not come up (kiwi-proxy up {name})")
-    if not listening(e.port):
-        raise ExitError(
-            f"{name} is up, but nothing answers on 127.0.0.1:{e.port} "
-            f"(kiwi-proxy up --replace {name} starts it again)"
+        how = (
+            f"kiwi-proxy set {name} --expose 127.0.0.1:{free_port()}, then kiwi-proxy up {name}"
+            if e.needs_port
+            else e.why_not
         )
-    return e
+        raise ExitError(
+            f"{name}: this kiwi-proxy is older than 0.30 and lends no port; give the exit a "
+            f"port of its own once, if you want that: {how}"
+        )
+    if not e.running or not listening(e.port):
+        raise ExitError(f"{name} is not up on 127.0.0.1:{e.port} (kiwi-proxy up {name})")
+    return Lent(None, "", name, e.port, "")

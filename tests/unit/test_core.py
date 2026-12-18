@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from kiwi_hotspot.core import exits, hotspot
+import json
+
+import pytest
+
+from kiwi_hotspot.core import daemon, exits, hotspot
 
 ENTRY = {
     "name": "tor",
@@ -76,52 +80,206 @@ def test_describe():
 
 
 class FakeProxy:
-    """kiwi-proxy as `prepare` sees it: `set` saves a host port, `up` gives a
-    gateway that port unless something uses the exit as it was started."""
+    """kiwi-proxy's acquire/relinquish as Hotspot calls them, with the state they
+    keep: lent handles, and whether a lend started the gateway."""
 
-    def __init__(self, *, running, exposed, live, in_use=False):
-        self.running, self.live, self.in_use = running, live, in_use
-        self.port = 4000 if exposed else None
-        self.calls = []
+    def __init__(self, *, own_port=None, busy=None, can=True):
+        self.handles: dict[str, dict] = {}
+        self.own_port, self.busy, self.can = own_port, busy, can
+        self.calls: list[tuple] = []
+        self.next = 0
 
     def run(self, *args, timeout=120):
-        self.calls.append(args[0])
-        if args[0] == "set":
-            self.port = int(args[-1].rpartition(":")[2])
-        elif args[0] == "up":
-            if self.running and not self.live and self.in_use:
-                raise exits.ExitError("exit 'tor' is up with other settings and in use (fox)")
-            self.running = self.live = True
-        return ""
-
-    def find(self, name):
-        return exits.Exit(name, "tor", self.running, self.port, ())
-
-
-def _prepare(monkeypatch, fake):
-    monkeypatch.setattr(exits, "_run", fake.run)
-    monkeypatch.setattr(exits, "find", fake.find)
-    monkeypatch.setattr(exits, "listening", lambda port, tries=20: fake.live)
-    return exits.prepare("tor")
+        self.calls.append(args)
+        if args[0] == "acquire":
+            if self.busy:
+                raise exits.ExitError(self.busy)
+            self.next += 1
+            handle = f"h{self.next}"
+            port = self.own_port or 40100 + self.next
+            self.handles[handle] = {"port": port, "temporary": self.own_port is None}
+            return json.dumps({
+                "handle": handle, "exit_id": "e1d", "exit": args[1], "owner": "kiwi-hotspot",
+                "listener": f"127.0.0.1:{port}", "mode": "sealed", "ready": True,
+                "temporary": self.own_port is None, "started": True})  # fmt: skip
+        if args[0] == "relinquish":
+            self.handles.pop(args[1], None)
+            return "{}"
+        raise AssertionError(f"unexpected kiwi-proxy {args}")
 
 
-def test_an_exit_already_up_without_a_host_port_is_started_again_with_one(monkeypatch):
-    fake = FakeProxy(running=True, exposed=False, live=False)
-    e = _prepare(monkeypatch, fake)
-    assert fake.calls == ["set", "up"] and e.usable and fake.live
+class FakeDaemon:
+    def __init__(self):
+        self.state = "off"
+        self.start_error: Exception | None = None
+        self.stop_error: Exception | None = None
+        self.state_after_failed_start = "off"
+        self.silent = False
+        self.started: list[dict] = []
+
+    def start(self, config):
+        self.started.append(config)
+        if self.start_error:
+            self.state = self.state_after_failed_start
+            raise self.start_error
+        self.state = "on"
+
+    def stop(self):
+        if self.stop_error:
+            raise self.stop_error
+        self.state = "off"
+
+    def status(self):
+        if self.silent:
+            raise daemon.DaemonError("the root part is not running")
+        return {"state": self.state, "socks_port": "40101"}
 
 
-def test_an_exit_up_with_its_host_port_is_left_as_it_is(monkeypatch):
-    fake = FakeProxy(running=True, exposed=True, live=True)
-    assert _prepare(monkeypatch, fake).port == 4000 and fake.calls == ["up"]
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    proxy, d = FakeProxy(), FakeDaemon()
+    monkeypatch.setattr(exits, "_run", proxy.run)
+    monkeypatch.setattr(exits, "can_acquire", lambda: proxy.can)
+    monkeypatch.setattr(exits, "listening", lambda port, tries=20: True)
+    for name in ("start", "stop", "status"):
+        monkeypatch.setattr(daemon, name, getattr(d, name))
+    return proxy, d
 
 
-def test_an_exit_in_use_without_the_port_is_refused_with_the_way_out(monkeypatch):
-    import pytest
+def start(**kw):
+    return hotspot.start("tor", ssid="kiwi-x", password="k3vqa-9mxdt-aaaaa-bbbbb", **kw)
 
-    fake = FakeProxy(running=True, exposed=True, live=False, in_use=True)
-    with pytest.raises(exits.ExitError, match="kiwi-proxy up --replace tor"):
-        _prepare(monkeypatch, fake)
+
+def test_a_session_borrows_a_port_and_gives_it_back_on_stop(world):
+    proxy, d = world
+    lent = start()
+    assert d.started[0]["socks_port"] == str(lent.port) and proxy.handles
+    assert hotspot.session_file().exists()
+    hotspot.stop()
+    assert d.state == "off" and not proxy.handles and not hotspot.session_file().exists()
+
+
+def test_an_exit_with_its_own_port_is_used_as_it_is(world):
+    proxy, d = world
+    proxy.own_port = 1095
+    lent = start()
+    assert lent.port == 1095 and d.started[0]["socks_port"] == "1095"
+    hotspot.stop()
+    assert not proxy.handles
+
+
+def test_a_busy_exit_is_refused_and_no_access_point_starts(world):
+    proxy, d = world
+    proxy.busy = "tor is in use (kf-br-x) without a port on this machine; it is not restarted"
+    with pytest.raises(exits.ExitError, match="not restarted"):
+        start()
+    assert d.started == [] and not hotspot.session_file().exists()
+
+
+def test_a_port_kiwi_proxy_cannot_find_starts_nothing(world):
+    proxy, d = world
+    proxy.busy = "tor: no free port on this machine"
+    with pytest.raises(exits.ExitError, match="no free port"):
+        start()
+    assert d.started == []
+
+
+def test_a_refused_start_gives_the_port_back_once_the_access_point_is_down(world):
+    proxy, d = world
+    d.start_error = daemon.DaemonError("'wlp9' is not a Wi-Fi device")
+    with pytest.raises(daemon.DaemonError):
+        start()
+    assert not proxy.handles and not hotspot.session_file().exists()
+
+
+def test_a_failed_start_whose_access_point_may_be_up_keeps_the_port(world):
+    proxy, d = world
+    d.start_error = daemon.DaemonError("the access point did not go down")
+    d.state_after_failed_start = "blocked"
+    with pytest.raises(daemon.DaemonError):
+        start()
+    assert proxy.handles and hotspot.session_file().exists(), "shared state kept, said"
+    d.state = "off"
+    assert "gave back" in hotspot.recover()
+    assert not proxy.handles
+
+
+def test_a_lost_reply_is_settled_by_asking(world):
+    proxy, d = world
+    d.start_error = daemon.DaemonTimeout("no reply")
+    d.state_after_failed_start = "on"  # it did start
+    lent = start()
+    assert lent.handle in proxy.handles
+    d.start_error, d.state_after_failed_start, d.state = daemon.DaemonTimeout("x"), "off", "off"
+    proxy.handles.clear()
+    with pytest.raises(daemon.DaemonTimeout):
+        start()
+    assert not proxy.handles, "it did not start: given back"
+
+
+def test_after_a_crash_the_next_run_gives_the_port_back(world):
+    proxy, d = world
+    start()
+    d.state = "off"  # the machine rebooted, or the window was killed
+    assert "gave back" in hotspot.recover()
+    assert not proxy.handles and not hotspot.session_file().exists()
+
+
+def test_two_stops_give_back_once(world):
+    proxy, d = world
+    start()
+    hotspot.stop()
+    proxy.calls.clear()
+    hotspot.stop()
+    assert proxy.calls == []
+
+
+def test_a_stop_that_does_not_take_the_access_point_down_keeps_the_port(world):
+    proxy, d = world
+    start()
+    d.stop_error = daemon.DaemonError("the access point did not go down")
+    with pytest.raises(daemon.DaemonError):
+        hotspot.stop()
+    assert proxy.handles
+    d.stop_error = None
+    hotspot.stop()
+    assert not proxy.handles
+
+
+def test_a_silent_root_part_never_lets_a_port_go(world):
+    proxy, d = world
+    start()
+    d.silent = True
+    assert hotspot.recover() == ""
+    assert proxy.handles
+
+
+def test_the_session_keeps_the_handle_not_the_name(world):
+    proxy, d = world
+    lent = start()
+    saved = json.loads(hotspot.session_file().read_text())
+    assert saved == {"handle": lent.handle, "exit_id": "e1d", "exit": "tor"}
+    hotspot.stop()  # the exit renamed meanwhile changes nothing: the handle is given back
+    assert ("relinquish", lent.handle, "--for", "kiwi-hotspot", "--json") in proxy.calls
+
+
+def test_with_an_older_kiwi_proxy_nothing_is_changed_for_the_user(world, monkeypatch):
+    proxy, d = world
+    proxy.can = False
+    monkeypatch.setattr(
+        exits, "find", lambda name: exits.Exit(name, "tor", False, None, (), "x", True)
+    )
+    with pytest.raises(exits.ExitError, match="older than 0.30.*kiwi-proxy set tor --expose"):
+        start()
+    assert proxy.calls == [] and d.started == []
+    monkeypatch.setattr(exits, "find", lambda name: exits.Exit(name, "tor", True, 1095, ()))
+    assert start().port == 1095 and proxy.calls == []
+
+
+def test_status_says_when_the_exit_is_not_answering():
+    st = {"state": "on", "ssid": "kiwi-x", "exit": "tor", "clients": 1, "exit_answers": False}
+    assert "tor is not answering" in hotspot.describe(st)
 
 
 def test_listening_is_about_the_port_itself():

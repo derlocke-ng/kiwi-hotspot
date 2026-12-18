@@ -19,7 +19,7 @@ def started(monkeypatch):
 
     def start(exit_name, *, ssid, password, band, device):
         got.update(exit=exit_name, ssid=ssid, password=password)
-        return types.SimpleNamespace(name=exit_name, kind="proxy")
+        return types.SimpleNamespace(name=exit_name, kind="proxy", mode="sealed")
 
     monkeypatch.setattr(hotspot, "start", start)
     return got

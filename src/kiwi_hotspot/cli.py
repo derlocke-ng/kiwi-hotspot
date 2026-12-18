@@ -38,20 +38,24 @@ def cmd_start(a) -> int:
         password = hotspot.new_password()
     ssid = a.ssid or hotspot.default_ssid()
     e = hotspot.start(a.exit, ssid=ssid, password=password, band=a.band, device=a.device or "")
-    print(f"hotspot up: {ssid}, through {e.name} ({e.kind})")
+    print(f"hotspot up: {ssid}, through {e.name}{f' ({e.mode})' if e.mode else ''}")
     if made:
         print(f"password: {password}")
     return 0
 
 
 def cmd_stop(_a) -> int:
-    daemon.stop()
+    hotspot.stop()
     print("hotspot down")
     return 0
 
 
 def cmd_status(_a) -> int:
+    if note := hotspot.recover():
+        print(note)
     st = daemon.status()
+    if st.get("state") == "on":
+        st["exit_answers"] = hotspot.exit_answers(st)
     print(hotspot.describe(st))
     return 0 if st.get("state") in ("on", "off") else 2
 

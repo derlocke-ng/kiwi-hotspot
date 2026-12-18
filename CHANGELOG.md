@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A hotspot borrows the exit's port and gives it back.** With kiwi-proxy
+  0.30, start borrows the exit's SOCKS5 on 127.0.0.1 for the session
+  (`kiwi-proxy acquire`) instead of saving a host port in the exit and holding
+  it up; stop, a failed start and the next run after a crash give it back once
+  the access point is confirmed down. An exit in use is refused, never
+  restarted under its users. Start, stop and rollback are one code path for
+  the command and the window. A lost reply from the root part is settled by
+  asking it.
+- **Status says when the exit is not answering** while the access point is on.
+  The window follows the root part's Changed signal and polls every 20 s
+  instead of every 5.
 - **Stop undoes exactly what start did.** The root service records each change
   before it makes it (its connection's UUID, its rule and route, its firewall,
   the tunnel, the radio, any setting and its value before) and a stop, a failed

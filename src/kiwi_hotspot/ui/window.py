@@ -9,7 +9,7 @@ What is the kit's and what is the app's:
 
 from __future__ import annotations
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .. import INFO
 from ..core import daemon, exits, hotspot
@@ -22,7 +22,9 @@ BANDS = [
     ("bg", "2.4 GHz — reaches further, every device knows it"),
     ("a", "5 GHz — faster, shorter range"),
 ]
-REFRESH_SECONDS = 5
+# The root part says when it changed (its Changed signal); this is the backstop,
+# and how exits made or started in Kiwi Proxy show up.
+REFRESH_SECONDS = 20
 
 
 class Window(Adw.ApplicationWindow):
@@ -105,6 +107,15 @@ class Window(Adw.ApplicationWindow):
         self.connect("close-request", self._on_close)
         self.refresh()
         self._timer = GLib.timeout_add_seconds(REFRESH_SECONDS, self._tick)
+        self._bus, self._signal = None, 0
+        try:
+            self._bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            self._signal = self._bus.signal_subscribe(
+                daemon.BUS_NAME, daemon.BUS_NAME, "Changed", daemon.OBJ_PATH, None,
+                Gio.DBusSignalFlags.NONE, lambda *_a: self._tick(),
+            )  # fmt: skip
+        except GLib.Error:
+            pass  # no system bus here: the timer alone
 
     # ── reading ───────────────────────────────────────────────────────────
     def toast(self, text: str) -> None:
@@ -145,7 +156,11 @@ class Window(Adw.ApplicationWindow):
     @staticmethod
     def _read_status():
         try:
-            return daemon.status(), ""
+            hotspot.recover()  # a port left lent by a crash is given back
+            st = daemon.status()
+            if st.get("state") == "on":
+                st["exit_answers"] = hotspot.exit_answers(st)
+            return st, ""
         except daemon.DaemonError as exc:
             return {"state": "off"}, str(exc)
 
@@ -206,7 +221,7 @@ class Window(Adw.ApplicationWindow):
             return
         bits = ["up" if e.running else "down — started with the hotspot"]
         bits.append("blocks " + ", ".join(e.blocklists) if e.blocklists else "no blocklist")
-        if e.port is None and e.why_not and "yet" not in e.why_not:
+        if e.port is None and e.why_not and not e.needs_port:
             bits.append(e.why_not)
         self.exit_row.set_subtitle(GLib.markup_escape_text(" · ".join(bits)))
 
@@ -263,7 +278,7 @@ class Window(Adw.ApplicationWindow):
 
         def work():
             if going_down:
-                daemon.stop()
+                hotspot.stop()
                 return None
             return hotspot.start(e.name, ssid=ssid, password=password, band=band, device=device)
 
@@ -294,4 +309,7 @@ class Window(Adw.ApplicationWindow):
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0
+        if self._signal and self._bus:
+            self._bus.signal_unsubscribe(self._signal)
+            self._signal = 0
         return False
