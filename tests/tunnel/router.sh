@@ -35,7 +35,7 @@ sysctl -qw "net.ipv4.conf.$AP.forwarding=1" 2>> /out/nft.err
 while read -r s; do sysctl -qw "$s" 2>> /out/nft.err; done < /tun-sysctls
 ip route replace default dev "$TUN" table 177
 ip rule add iif "$AP" lookup 177 pref 177
-nft -f /rules.nft 2> /out/nft.err
+nft -f /rules.nft 2>> /out/nft.err
 echo "rules=$?" > /out/router.txt
 touch /out/ready
 while [ ! -e /out/stop-tunnel ]; do sleep 0.5; done
