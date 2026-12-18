@@ -152,3 +152,20 @@ def test_wifi_that_does_not_come_on_is_refused_and_switched_off_again(monkeypatc
     with pytest.raises(d.Refused, match="switched off"):
         d.wifi_on("wlp4s0", tries=3)
     assert radio[0] == "disabled"
+
+
+# ------------------------------------------------- P3: isolating guests
+def test_guests_are_isolated_only_when_asked():
+    plain = d.clean_config(GOOD, ["wlp4s0"])
+    assert plain["isolate"] is False and "ap-isolation" not in d.keyfile(plain)
+    iso = d.clean_config({**GOOD, "isolate": "1"}, ["wlp4s0"])
+    text = d.keyfile(iso)
+    assert "ap-isolation=1" in text
+    wifi = text.split("[wifi]")[1].split("[")[0]
+    assert "ap-isolation=1" in wifi, "in the [wifi] section, where NetworkManager reads it"
+
+
+@pytest.mark.parametrize("value", ["yes", "2", "true"])
+def test_isolate_takes_only_0_or_1(value):
+    with pytest.raises(d.Refused, match="isolate"):
+        d.clean_config({**GOOD, "isolate": value}, ["wlp4s0"])

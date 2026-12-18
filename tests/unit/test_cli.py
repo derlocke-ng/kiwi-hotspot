@@ -17,8 +17,8 @@ MARK = "synthetic-pw-marker-0001"
 def started(monkeypatch):
     got = {}
 
-    def start(exit_name, *, ssid, password, band, device):
-        got.update(exit=exit_name, ssid=ssid, password=password)
+    def start(exit_name, *, ssid, password, band, device, isolate=False):
+        got.update(exit=exit_name, ssid=ssid, password=password, isolate=isolate)
         return types.SimpleNamespace(name=exit_name, kind="proxy", mode="sealed")
 
     monkeypatch.setattr(hotspot, "start", start)
@@ -66,3 +66,10 @@ def test_a_password_two_ways_is_refused(started, capsys, monkeypatch):
     err = capsys.readouterr().err
     assert "one way" in err and MARK not in err and "x" * 10 not in err
     assert not started
+
+
+def test_isolate_guests_reaches_the_start(started, capsys):
+    assert (
+        cli.main(["start", "tor", "--password", "k3vqa-9mxdt-aaaaa-bbbbb", "--isolate-guests"]) == 0
+    )
+    assert started["isolate"] is True

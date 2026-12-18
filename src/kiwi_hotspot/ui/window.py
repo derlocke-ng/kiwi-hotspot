@@ -17,7 +17,29 @@ from ..kit import geometry, header, worker
 from ..kit.prefs import Preferences
 from ..kit.settings import Store
 
-DEFAULTS = {"ssid": "", "band": "bg", "exit": "", "device": ""}
+DOCS = "https://kiwi-network.eu/docs/clients/kiwi-hotspot/"
+
+
+def _info(text: str, anchor: str) -> Gtk.MenuButton:
+    """A flat (?) that opens `text` in a popover, with a link to the docs: the
+    explanation behind a short row (the kiwi UI rule)."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=10,
+                  margin_bottom=10, margin_start=12, margin_end=12)  # fmt: skip
+    box.append(Gtk.Label(label=text, wrap=True, max_width_chars=44, xalign=0))
+    more = Gtk.LinkButton(uri=f"{DOCS}#{anchor}", label="More in the docs", halign=Gtk.Align.START)
+    more.add_css_class("flat")
+    box.append(more)
+    mark = Gtk.Label(label="?")
+    mark.add_css_class("heading")
+    button = Gtk.MenuButton(child=mark, valign=Gtk.Align.CENTER, popover=Gtk.Popover(child=box),
+                            tooltip_text="What is this?")  # fmt: skip
+    button.add_css_class("flat")
+    button.add_css_class("circular")
+    button.update_property([Gtk.AccessibleProperty.LABEL], ["More about this"])
+    return button
+
+
+DEFAULTS = {"ssid": "", "band": "bg", "exit": "", "device": "", "isolate": False}
 BANDS = [
     ("bg", "2.4 GHz — reaches further, every device knows it"),
     ("a", "5 GHz — faster, shorter range"),
@@ -81,7 +103,20 @@ class Window(Adw.ApplicationWindow):
             title="Wi-Fi Device", subtitle="…", model=Gtk.StringList.new(["…"])
         )
         self.device.connect("notify::selected", lambda *_a: self._on_device_picked())
-        for row in (self.ssid, self.password, self.band, self.device):
+        self.isolate = Adw.SwitchRow(
+            title="Isolate Guests",
+            subtitle="Devices can't reach each other",
+            active=bool(self.store["isolate"]),
+        )
+        self.isolate.add_suffix(
+            _info(
+                "Each device on the hotspot reaches the exit, but not the other devices on "
+                "it: no shared printers, casting or file sharing between them. The Wi-Fi "
+                "driver does this; most Linux drivers do, a few ignore it.",
+                "isolate-guests",
+            )
+        )
+        for row in (self.ssid, self.password, self.band, self.device, self.isolate):
             net.add(row)
         page.add(net)
 
@@ -250,7 +285,7 @@ class Window(Adw.ApplicationWindow):
             and not daemon_problem
             and (on or (bool(self._exits) and bool(self._devices)))
         )
-        for row in (self.ssid, self.password, self.band, self.device, self.exit_row):
+        for row in (self.ssid, self.password, self.band, self.device, self.isolate, self.exit_row):
             row.set_sensitive(not on and not self._busy)
         self._show_password(on)
         self.header.kit_title.set_subtitle("on" if state == "on" else "")
@@ -273,6 +308,7 @@ class Window(Adw.ApplicationWindow):
         e = self._selected()
         ssid, password = self.ssid.get_text().strip(), self.password.get_text()
         band = BANDS[self.band.get_selected()][0]
+        isolate = self.isolate.get_active()
         i = self.device.get_selected()
         device = self._devices[i] if 0 <= i < len(self._devices) else ""
         self._busy = True
@@ -285,7 +321,9 @@ class Window(Adw.ApplicationWindow):
             if going_down:
                 hotspot.stop()
                 return None
-            return hotspot.start(e.name, ssid=ssid, password=password, band=band, device=device)
+            return hotspot.start(
+                e.name, ssid=ssid, password=password, band=band, device=device, isolate=isolate
+            )
 
         def done(result) -> None:
             self._busy = False
@@ -296,6 +334,7 @@ class Window(Adw.ApplicationWindow):
                     ("band", band),
                     ("exit", result.name),
                     ("device", device),
+                    ("isolate", isolate),
                 ):
                     self.store.set(key, value)
             self.refresh()

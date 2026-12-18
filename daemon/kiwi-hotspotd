@@ -102,7 +102,7 @@ USER_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 def clean_config(raw, devices):
     """The config as the daemon uses it, or Refused. `devices`: the Wi-Fi
     interfaces that can be an access point."""
-    unknown = set(raw) - {"ssid", "password", "band", "device", "socks_port", "socks_user", "socks_password", "exit"}
+    unknown = set(raw) - {"ssid", "password", "band", "device", "socks_port", "socks_user", "socks_password", "exit", "isolate"}
     if unknown:
         raise Refused(f"unknown setting: {', '.join(sorted(unknown))}")
     ssid = raw.get("ssid", "")
@@ -129,12 +129,16 @@ def clean_config(raw, devices):
         raise Refused("the SOCKS5 user has characters this cannot carry")
     if (user or spass) and (not user or not spass or any(ord(c) < 32 or c in "'\"\\" for c in spass)):
         raise Refused("a SOCKS5 user needs a password (without quotes or backslashes)")
+    isolate = raw.get("isolate", "")
+    if isolate not in ("", "0", "1"):
+        raise Refused("isolate is 1 (guests cannot reach each other) or 0")
     label = raw.get("exit", "")
     if len(label) > 64 or any(ord(c) < 32 for c in label):
         raise Refused("the exit's name is too long")
     return {
         "ssid": ssid, "password": password, "band": band, "device": device,
         "socks_port": port, "socks_user": user, "socks_password": spass, "exit": label,
+        "isolate": isolate == "1",
     }
 
 
@@ -155,7 +159,7 @@ autoconnect=false
 mode=ap
 band={cfg["band"]}
 ssid={esc(cfg["ssid"])}
-
+{"ap-isolation=1" + chr(10) if cfg.get("isolate") else ""}
 [wifi-security]
 key-mgmt=wpa-psk
 psk={esc(cfg["password"])}
@@ -586,7 +590,8 @@ class Hotspot:
             state = "off"
         return {"state": state, "ssid": self.cfg["ssid"], "device": dev, "band": self.cfg["band"],
                 "exit": self.cfg["exit"], "socks_port": self.cfg["socks_port"],
-                "clients": clients(dev) if ap_up else 0, "error": self.error}
+                "clients": clients(dev) if ap_up else 0, "error": self.error,
+                "isolate": bool(self.cfg.get("isolate"))}
 
 
 def main():

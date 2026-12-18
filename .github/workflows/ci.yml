@@ -11,7 +11,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q python3-venv python3-gi gir1.2-adw-1 shellcheck xvfb
@@ -37,6 +37,6 @@ jobs:
   tunnel:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: sudo modprobe tun || true
       - run: ENGINE=docker bash tests/tunnel.sh

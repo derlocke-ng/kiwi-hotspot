@@ -57,6 +57,7 @@ kiwi-hotspot start tor
 | `--password-stdin` | read the password from standard input; an empty line is refused | |
 | `--band bg` or `--band a` | 2.4 GHz or 5 GHz | `bg` |
 | `--device NAME` | the Wi-Fi device | the first that can be an access point |
+| `--isolate-guests` | devices on the hotspot cannot reach each other | off |
 
 A password given with `--password` is visible to other users of the computer
 in the process list while the command runs. `--password-stdin` avoids that.
@@ -80,6 +81,19 @@ so.
 
 The hotspot does not start with the computer. After a restart you start it
 again.
+
+### Isolate guests
+
+With `--isolate-guests`, or **Isolate Guests** in the window, each device on
+the hotspot still reaches the internet through the exit, but not the other
+devices on the hotspot. That keeps guests from seeing each other's shared
+folders and services. It also means that printers, casting and file sharing
+between devices on the hotspot don't work.
+
+The Wi-Fi driver does the isolating. Most Linux drivers do it; some, mostly
+Broadcom's `brcmfmac`, ignore the setting, and the hotspot can't tell. If it
+matters, test it: from one device on the hotspot, try to reach another.
+`kiwi-hotspot status` shows whether isolation was asked for.
 
 ## States
 

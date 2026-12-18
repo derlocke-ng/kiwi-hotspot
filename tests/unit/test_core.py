@@ -300,3 +300,14 @@ def test_the_window_never_passes_a_proposal_off_as_the_networks_password():
     assert hotspot.password_field(on=True, mine=True) == ("Password of This Network", True)
     title, shown = hotspot.password_field(on=True, mine=False)
     assert not shown and "Not Shown" in title
+
+
+def test_isolation_is_sent_only_when_asked(world):
+    """A root part from before 0.2 refuses keys it does not know: a start
+    without isolation sends nothing new."""
+    _proxy, d = world
+    start()
+    assert "isolate" not in d.started[-1]
+    hotspot.stop()
+    start(isolate=True)
+    assert d.started[-1]["isolate"] == "1"

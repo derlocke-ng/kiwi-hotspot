@@ -11,4 +11,10 @@ for other in "$p" "$i"; do
         exit 1
     fi
 done
+# The README's "Latest release: **vX.Y.Z**" line, where it has one, says the same.
+r="$(sed -n 's/^- Latest release: \*\*v\([0-9][0-9.]*\)\*\*.*/\1/p' README.md 2>/dev/null | head -1)"
+if [[ -n $r && $r != "$m" ]]; then
+    echo "check-version: kiwi.manifest=$m but README.md says the latest release is v$r" >&2
+    exit 1
+fi
 echo "check-version: ok ($m)"

@@ -101,7 +101,13 @@ def password_field(on: bool, mine: bool) -> tuple[str, bool]:
 
 
 def start(
-    exit_name: str, *, ssid: str, password: str, band: str = "bg", device: str = ""
+    exit_name: str,
+    *,
+    ssid: str,
+    password: str,
+    band: str = "bg",
+    device: str = "",
+    isolate: bool = False,
 ) -> exits.Lent:
     """Borrow the exit's SOCKS5 port (kiwi-proxy), then start the hotspot through
     it (the root part). If the start fails, the port is given back once the
@@ -114,6 +120,10 @@ def start(
         "ssid": ssid, "password": password, "band": band, "device": device,
         "socks_port": str(lent.port), "exit": lent.name,
     }  # fmt: skip
+    if isolate:
+        # Sent only when asked for: a root part from before 0.2 refuses keys it
+        # does not know, and without this one it starts as it always did.
+        config["isolate"] = "1"
     try:
         daemon.start(config)
     except daemon.DaemonTimeout:

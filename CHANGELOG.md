@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Isolate guests:** `start --isolate-guests`, or the switch in the window.
+  Devices on the hotspot then can't reach each other (no shared printers,
+  casting or file sharing between them). The Wi-Fi driver does it; a few
+  drivers ignore it. A root part from 0.1.6 still works with this client as
+  long as isolation is off.
+- The kit is 0.1.6 (kiwi-template); `tools/kit-check.sh` now points to
+  kiwi-template, and `tools/check-version.sh` also compares the README's
+  "Latest release" line. Workflow actions are pinned to commit SHAs.
+
 - A refresh that ends after the window closed does nothing.
 
 - **A hotspot borrows the exit's port and gives it back.** With kiwi-proxy

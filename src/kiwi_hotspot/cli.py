@@ -37,7 +37,14 @@ def cmd_start(a) -> int:
     if made:
         password = hotspot.new_password()
     ssid = a.ssid or hotspot.default_ssid()
-    e = hotspot.start(a.exit, ssid=ssid, password=password, band=a.band, device=a.device or "")
+    e = hotspot.start(
+        a.exit,
+        ssid=ssid,
+        password=password,
+        band=a.band,
+        device=a.device or "",
+        isolate=a.isolate_guests,
+    )
     print(f"hotspot up: {ssid}, through {e.name}{f' ({e.mode})' if e.mode else ''}")
     if made:
         print(f"password: {password}")
@@ -91,6 +98,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     st.add_argument(
         "--device", help="the Wi-Fi device; default: the first that can be an access point"
+    )
+    st.add_argument(
+        "--isolate-guests",
+        action="store_true",
+        help="devices on the hotspot cannot reach each other (if the Wi-Fi driver supports it)",
     )
     st.set_defaults(func=cmd_start)
     sub.add_parser("stop", help="stop the hotspot").set_defaults(func=cmd_stop)
