@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-20
 
 - **Only the hotspot gets through the port it borrows.** Other users of the computer
   could use it as well. kiwi-proxy 0.33 lends it with a password made for the
