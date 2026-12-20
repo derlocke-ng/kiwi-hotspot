@@ -85,6 +85,8 @@ kiwi uninstall kiwi-hotspot
 ```
 
 The root part stops a running hotspot first, then removes its firewall
-table, the service, the D-Bus policy and the tunnel program. The user part
+table, the service, the D-Bus policy and the tunnel program. It does so also
+when the service itself is damaged or missing. If the access point does not go
+down, nothing is removed and you can run the uninstall again. The user part
 keeps `~/.config/kiwi-hotspot` unless you pass `--purge`. kiwi-proxy and its
 exits are not touched.

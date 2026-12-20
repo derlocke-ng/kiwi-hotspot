@@ -16,7 +16,7 @@ import shutil
 import socket
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 KIWI_PROXY = "kiwi-proxy"
 OWNER = "kiwi-hotspot"
@@ -125,21 +125,35 @@ class Lent:
     name: str
     port: int
     mode: str
+    username: str = ""  # what the port asks for; "" when it asks for nothing
+    password: str = field(default="", repr=False)
 
 
-_ACQUIRE: bool | None = None
+_ACQUIRE: str | None = None
+
+
+def _acquire_help() -> str:
+    global _ACQUIRE
+    if _ACQUIRE is None:
+        try:
+            r = subprocess.run(
+                [KIWI_PROXY, "acquire", "--help"], capture_output=True, text=True, timeout=30
+            )
+            _ACQUIRE = r.stdout if r.returncode == 0 else ""
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            _ACQUIRE = ""
+    return _ACQUIRE
 
 
 def can_acquire() -> bool:
     """Does this kiwi-proxy lend ports (0.30 and later)?"""
-    global _ACQUIRE
-    if _ACQUIRE is None:
-        try:
-            r = subprocess.run([KIWI_PROXY, "acquire", "--help"], capture_output=True, timeout=30)
-            _ACQUIRE = r.returncode == 0
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            _ACQUIRE = False
-    return _ACQUIRE
+    return bool(_acquire_help())
+
+
+def with_password() -> bool:
+    """Does it lend them with a password (0.33 and later)? 127.0.0.1 is every user's on
+    this computer; with one, only the hotspot gets through the port."""
+    return "--with-password" in _acquire_help()
 
 
 def acquire(name: str) -> Lent:
@@ -148,8 +162,9 @@ def acquire(name: str) -> Lent:
     kiwi-proxy, never restarted under their users."""
     if not can_acquire():
         return _own_port(name)
+    guard = ("--with-password",) if with_password() else ()
     try:
-        got = json.loads(_run("acquire", name, "--for", OWNER, "--json", timeout=300))
+        got = json.loads(_run("acquire", name, "--for", OWNER, *guard, "--json", timeout=300))
     except ValueError:
         raise ExitError("kiwi-proxy acquire did not answer with JSON") from None
     host, _, port = str(got.get("listener", "")).rpartition(":")
@@ -157,8 +172,9 @@ def acquire(name: str) -> Lent:
         relinquish(got.get("handle"))
         raise ExitError(f"{name}: kiwi-proxy lent no usable port ({got.get('listener')})")
     lent = Lent(
-        got["handle"], got["exit_id"], got.get("exit", name), int(port), got.get("mode", "")
-    )
+        got["handle"], got["exit_id"], got.get("exit", name), int(port), got.get("mode", ""),
+        got.get("username") or "", got.get("password") or "",
+    )  # fmt: skip
     if not listening(lent.port):
         relinquish(lent.handle)
         raise ExitError(f"{name} is up, but nothing answers on 127.0.0.1:{lent.port}")

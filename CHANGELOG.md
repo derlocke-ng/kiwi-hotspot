@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Only the hotspot gets through the port it borrows.** Other users of the computer
+  could use it as well. kiwi-proxy 0.33 lends it with a password made for the
+  session. An exit with an open port of its own is used as you set it up.
+- **An uninstall with parts of the service missing still takes the access point down
+  first.** It removed the firewall at once and left the access point up. If the
+  access point does not go down, nothing is removed.
+- **A routing rule that only looks like the hotspot's is left alone.** The start
+  names it, with the command that removes it.
+- `--password` without a value asks for the password. One written in the command
+  still works, with a note that other users can see it in the process list.
+
+
 ## 0.2.1 — 2026-12-18
 
 - **Devices get internet on computers that don't forward by themselves**

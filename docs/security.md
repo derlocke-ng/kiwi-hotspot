@@ -133,16 +133,21 @@ point is confirmed down.
   whose forwarder offers TCP connections (CONNECT) only, also for a VPN exit
   that carries UDP for the containers inside it. Browsers fall back from QUIC
   to TCP.
-- **The port is open to local programs.** A port on `127.0.0.1` without a user
-  name, borrowed or the exit's own, can be used by every program on your
-  computer, not only by the hotspot, while it is there.
+- **An exit's own port is open to local programs.** A port on `127.0.0.1` that
+  you gave the exit without a user name can be used by every program and user
+  of your computer while it is there. A borrowed port asks for a password
+  made for the session, which only the tunnel program has (kiwi-proxy 0.33;
+  an older one lends it without).
+- **Blocklists work by name.** A device that uses an encrypted DNS service of
+  its own gets names past the exit's blocklists. Its traffic still leaves
+  through the exit only.
 - **Anonymity is not complete with Tor.** The devices' traffic leaves
   through Tor, but apps on a phone still send their identifiers and log in
   to their accounts. A hotspot hides where the traffic comes from, not who
   the app says you are.
 - **WPA2 with one shared password.** Everyone who knows the password can
-  join, and the devices of one hotspot are not kept separate from each
-  other by kiwi-hotspot.
+  join. The devices of one hotspot can reach each other unless you start it
+  with `--isolate-guests`, which the Wi-Fi driver has to support.
 - **The state "NOT PROTECTED"** is reported if the access point is found up
   without the firewall table, for example after someone deleted the table
   by hand. The service reports it and does not repair it.

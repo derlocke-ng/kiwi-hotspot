@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 
 from . import APP, __version__
 from .core import daemon, exits, hotspot
+
+ASK = "\0"  # --password without a value: no password can be this
 
 
 def _fail(text: str) -> int:
@@ -24,9 +27,16 @@ def cmd_exits(_a) -> int:
 
 
 def cmd_start(a) -> int:
-    if a.password and a.password_stdin:
+    if a.password is not None and a.password_stdin:
         return _fail("give the password one way: --password or --password-stdin")
     password = a.password
+    if password == ASK:
+        password = getpass.getpass("password for the new network: ")
+        if not password:
+            return _fail("no password given")
+    elif password is not None:
+        note = "other users of this computer can see a password in a command; --password alone asks"
+        print(f"{APP}: {note}", file=sys.stderr)
     if a.password_stdin:
         # Asked for explicitly: an empty line is a mistake in the script, not a
         # wish for a made-up password nobody would see.
@@ -91,7 +101,14 @@ def main(argv: list[str] | None = None) -> int:
     st = sub.add_parser("start", help="start the hotspot through an exit")
     st.add_argument("exit", help="the kiwi-proxy exit (kiwi-hotspot exits)")
     st.add_argument("--ssid", help="the network's name; default kiwi-<this computer>")
-    st.add_argument("--password", help="8 to 63 characters; default: one is made and printed")
+    st.add_argument(
+        "--password",
+        nargs="?",
+        const=ASK,
+        metavar="TEXT",
+        help="choose the password, 8 to 63 characters: asked for when TEXT is left out; "
+        "default: one is made and printed",
+    )
     st.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
     st.add_argument(
         "--band", choices=("bg", "a"), default="bg", help="bg: 2.4 GHz (default), a: 5 GHz"

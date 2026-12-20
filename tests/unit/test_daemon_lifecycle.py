@@ -292,6 +292,32 @@ def test_our_leftovers_from_a_crash_are_cleared_not_refused(m):
     assert m.routes["177"] == [] and m.rules == [OTHER_RULE]
 
 
+def test_a_rule_that_only_looks_like_ours_stays_and_is_named(m):
+    """The same numbers without our tunnel device's route: somebody else's."""
+    theirs = f"177:\tfrom all iif {DEV} lookup 177"
+    m.rules.append(theirs)
+    before = m.snapshot()
+    with pytest.raises(d.Refused, match="ip rule del pref 177"):
+        d.Hotspot().start(GOOD)
+    assert m.snapshot() == before and theirs in m.rules
+
+
+def test_stop_without_the_service_is_the_same_stop(m, monkeypatch):
+    monkeypatch.setattr(d.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(d.sys, "argv", ["kiwi-hotspotd", "--stop"])
+    before = m.snapshot()
+    d.Hotspot().start(GOOD)
+    m.ap_sticks = True
+    with pytest.raises(SystemExit, match="did not go down"):
+        d.main()
+    assert f"inet {d.TABLE}" in m.nft, "its firewall stays"
+    m.ap_sticks = False
+    d.main()
+    assert m.snapshot() == before
+    d.main()  # nothing up: nothing to do
+    assert m.snapshot() == before
+
+
 # ─────────────────────────────────────────────── a start that fails anywhere
 PHASES = [
     "nft -f",

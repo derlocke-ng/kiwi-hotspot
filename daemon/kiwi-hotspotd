@@ -348,17 +348,20 @@ def our_rule_line(line, devices):
 
 
 def clear_leftovers(devices):
-    """A route through our tunnel device and our rule, left by a daemon that
-    died without its record: ours by construction, so they go."""
-    for line in run(["ip", "route", "show", "table", ROUTE_TABLE]).stdout.splitlines():
-        if our_route_line(line):
-            log("removing a route of an earlier hotspot")
-            run(["ip", "route", "del", "default", "dev", TUN, "table", ROUTE_TABLE])
+    """A route through our tunnel device, left by a daemon that died without its
+    record, is ours: nobody else has that device. The rule beside it is too. A rule
+    alone only looks like ours; it stays, and conflicts() names it."""
+    lines = run(["ip", "route", "show", "table", ROUTE_TABLE]).stdout.splitlines()
+    if not any(our_route_line(line) for line in lines):
+        return
+    # the rule first: without the route its packets would take another way
     for line in run(["ip", "rule", "show", "pref", RULE_PREF]).stdout.splitlines():
         if our_rule_line(line, devices):
             iif = re.search(r"\biif (\S+)", line).group(1)
             log("removing a routing rule of an earlier hotspot")
             run(["ip", "rule", "del", "iif", iif, "lookup", ROUTE_TABLE, "pref", RULE_PREF])
+    log("removing a route of an earlier hotspot")
+    run(["ip", "route", "del", "default", "dev", TUN, "table", ROUTE_TABLE])
 
 
 def conflicts():
@@ -366,7 +369,10 @@ def conflicts():
     changed, rather than taking it over or removing it."""
     found = []
     for line in run(["ip", "rule", "show", "pref", RULE_PREF]).stdout.strip().splitlines():
-        found.append(f"routing rule preference {RULE_PREF} is in use ({line.strip()})")
+        found.append(
+            f"routing rule preference {RULE_PREF} is in use ({line.strip()}); if nothing of "
+            f"yours needs it: sudo ip rule del pref {RULE_PREF}"
+        )
     for line in run(["ip", "route", "show", "table", ROUTE_TABLE]).stdout.strip().splitlines():
         found.append(f"routing table {ROUTE_TABLE} is in use ({line.strip()})")
     for line in run(["nmcli", "-t", "-f", "UUID,NAME", "connection", "show"]).stdout.splitlines():
@@ -600,9 +606,21 @@ class Hotspot:
                 "isolate": bool(self.cfg.get("isolate"))}
 
 
+def stop_and_exit():
+    """`kiwi-hotspotd --stop`: the uninstall's way when the service is not there to ask.
+    The same teardown: the access point confirmed down first, the firewall last."""
+    try:
+        Hotspot().stop()
+    except StillUp as exc:
+        sys.exit(str(exc))
+
+
 def main():
     if os.geteuid() != 0:
         sys.exit("kiwi-hotspotd runs as root (systemd starts it)")
+    if sys.argv[1:] == ["--stop"]:
+        stop_and_exit()
+        return
     import gi
 
     gi.require_version("Gio", "2.0")

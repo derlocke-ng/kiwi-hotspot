@@ -101,7 +101,9 @@ class FakeProxy:
             return json.dumps({
                 "handle": handle, "exit_id": "e1d", "exit": args[1], "owner": "kiwi-hotspot",
                 "listener": f"127.0.0.1:{port}", "mode": "sealed", "ready": True,
-                "temporary": self.own_port is None, "started": True})  # fmt: skip
+                "temporary": self.own_port is None, "started": True,
+                **({"username": "lent", "password": "made-for-it"}
+                   if "--with-password" in args and self.own_port is None else {})})  # fmt: skip
         if args[0] == "relinquish":
             self.handles.pop(args[1], None)
             return "{}"
@@ -140,7 +142,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     proxy, d = FakeProxy(), FakeDaemon()
     monkeypatch.setattr(exits, "_run", proxy.run)
-    monkeypatch.setattr(exits, "can_acquire", lambda: proxy.can)
+    proxy.help = "usage: … --for OWNER [--with-password]"
+    monkeypatch.setattr(exits, "_acquire_help", lambda: proxy.help if proxy.can else "")
     monkeypatch.setattr(exits, "listening", lambda port, tries=20: True)
     for name in ("start", "stop", "status"):
         monkeypatch.setattr(daemon, name, getattr(d, name))
@@ -158,6 +161,17 @@ def test_a_session_borrows_a_port_and_gives_it_back_on_stop(world):
     assert hotspot.session_file().exists()
     hotspot.stop()
     assert d.state == "off" and not proxy.handles and not hotspot.session_file().exists()
+
+
+def test_the_borrowed_port_asks_for_a_login_only_the_hotspot_has(world):
+    proxy, d = world
+    lent = start()
+    assert (d.started[0]["socks_user"], d.started[0]["socks_password"]) == ("lent", "made-for-it")
+    assert "made-for-it" not in hotspot.session_file().read_text() + repr(lent)
+    hotspot.stop()
+    proxy.help = "usage: … --for OWNER"  # kiwi-proxy 0.30 to 0.32
+    start()
+    assert "socks_user" not in d.started[1] and "--with-password" not in proxy.calls[-1]
 
 
 def test_an_exit_with_its_own_port_is_used_as_it_is(world):

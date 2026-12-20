@@ -120,6 +120,8 @@ def start(
         "ssid": ssid, "password": password, "band": band, "device": device,
         "socks_port": str(lent.port), "exit": lent.name,
     }  # fmt: skip
+    if lent.username:
+        config |= {"socks_user": lent.username, "socks_password": lent.password}
     if isolate:
         # Sent only when asked for: a root part from before 0.2 refuses keys it
         # does not know, and without this one it starts as it always did.

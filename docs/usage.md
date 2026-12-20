@@ -33,7 +33,8 @@ runs (`kiwi-proxy acquire`, kiwi-proxy 0.30 or later):
   it is.
 - Any other exit gets a port for the session only. Nothing in the exit's
   settings changes, so nothing reaches a snapshot. A browser or box can use
-  the same exit meanwhile.
+  the same exit meanwhile. The port asks for a password made for the session
+  (kiwi-proxy 0.33), so other users of the computer cannot use it.
 - An exit that something already uses (a browser, a box) without such a port
   is refused rather than restarted under it. So is one whose port is set up
   differently on purpose (another address, a user name).
@@ -53,14 +54,15 @@ kiwi-hotspot start tor
 | Option | Meaning | Default |
 |---|---|---|
 | `--ssid NAME` | the network's name, 1 to 32 bytes | `kiwi-` and the computer's name |
-| `--password TEXT` | the WPA2 password, 8 to 63 plain characters | a new one is made and printed: 20 random characters in groups of five |
+| `--password` | asks for the WPA2 password, 8 to 63 plain characters; `--password TEXT` takes it from the command | a new one is made and printed: 20 random characters in groups of five |
 | `--password-stdin` | read the password from standard input; an empty line is refused | |
 | `--band bg` or `--band a` | 2.4 GHz or 5 GHz | `bg` |
 | `--device NAME` | the Wi-Fi device | the first that can be an access point |
 | `--isolate-guests` | devices on the hotspot cannot reach each other | off |
 
-A password given with `--password` is visible to other users of the computer
-in the process list while the command runs. `--password-stdin` avoids that.
+A password written in the command is visible to other users of the computer in
+the process list while it runs. `--password` alone and `--password-stdin` avoid
+that.
 A made password is printed once, after the hotspot is up, and kept nowhere
 else.
 

@@ -73,3 +73,18 @@ def test_isolate_guests_reaches_the_start(started, capsys):
         cli.main(["start", "tor", "--password", "k3vqa-9mxdt-aaaaa-bbbbb", "--isolate-guests"]) == 0
     )
     assert started["isolate"] is True
+
+
+def test_password_alone_asks_without_showing_it(started, capsys, monkeypatch):
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: MARK)
+    assert cli.main(["start", "work", "--password"]) == 0
+    assert started["password"] == MARK
+    out, err = capsys.readouterr()
+    assert MARK not in out + err and not err
+
+
+def test_a_password_in_the_command_still_works_and_says_who_sees_it(started, capsys):
+    assert cli.main(["start", "work", "--password", MARK]) == 0
+    assert started["password"] == MARK
+    err = capsys.readouterr().err
+    assert "other users of this computer can see" in err and MARK not in err
