@@ -35,8 +35,8 @@ def test_the_window_says_what_runs_and_holds_the_rows_while_starting(monkeypatch
     """A field edited while the hotspot starts, or after, is not the network that runs;
     a service that does not answer is not "Off"."""
     from kiwi_hotspot.core import daemon, exits, hotspot
-    from kiwi_hotspot.ui import window as w
     from kiwi_hotspot.kit import worker
+    from kiwi_hotspot.ui import window as w
 
     def silent():
         raise daemon.DaemonError("the root part is not running")
