@@ -29,3 +29,41 @@ def test_isolate_guests_is_remembered_off_by_default():
     from kiwi_hotspot.ui import window
 
     assert window.DEFAULTS["isolate"] is False
+
+
+def test_the_window_says_what_runs_and_holds_the_rows_while_starting(monkeypatch):
+    """A field edited while the hotspot starts, or after, is not the network that runs;
+    a service that does not answer is not "Off"."""
+    from kiwi_hotspot.core import daemon, exits, hotspot
+    from kiwi_hotspot.ui import window as w
+    from kiwi_hotspot.kit import worker
+
+    def silent():
+        raise daemon.DaemonError("the root part is not running")
+
+    monkeypatch.setattr(daemon, "status", silent)
+    monkeypatch.setattr(daemon, "devices", lambda: ["wlan0"])
+    monkeypatch.setattr(hotspot, "recover", lambda: "")
+    monkeypatch.setattr(exits, "load", lambda: [exits.parse({"name": "tor", "running": True})])
+    monkeypatch.setattr(worker, "run", lambda work, done, failed=None: done(work()))
+    win = w.Window()
+    assert win.state_row.get_subtitle().startswith("Unavailable") and not win.toggle.get_sensitive()
+
+    monkeypatch.setattr(
+        daemon,
+        "status",
+        lambda: {"state": "on", "ssid": "running-net", "exit": "tor", "clients": 0},
+    )
+    monkeypatch.setattr(hotspot, "exit_answers", lambda st: True)
+    win.ssid.set_text("typed later")
+    win.refresh()
+    assert win.ssid.get_text() == "running-net" and not win.ssid.get_sensitive()
+
+    monkeypatch.setattr(daemon, "status", lambda: {"state": "off"})
+    win.refresh()
+    started = []
+    monkeypatch.setattr(worker, "run", lambda work, done, failed=None: started.append(work))
+    win.on_toggle()
+    assert started and not any(
+        r.get_sensitive() for r in (win.ssid, win.password, win.band, win.device, win.isolate)
+    )

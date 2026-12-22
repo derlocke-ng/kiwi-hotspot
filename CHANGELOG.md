@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The window shows the network as it runs:** while it starts, its fields can no
+  longer be changed, and once it is on, Name shows the running network's name.
+- A hotspot service that does not answer shows as Unavailable, not Off.
+
 ## 0.3.0 — 2026-12-20
 
 - **Only the hotspot gets through the port it borrows.** Other users of the computer

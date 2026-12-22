@@ -200,7 +200,8 @@ class Window(Adw.ApplicationWindow):
                 st["exit_answers"] = hotspot.exit_answers(st)
             return st, ""
         except daemon.DaemonError as exc:
-            return {"state": "off"}, str(exc)
+            # Not "off": nobody knows, and a hotspot may be up without its service.
+            return {"state": "unavailable"}, str(exc)
 
     def refresh(self) -> None:
         def work():
@@ -276,7 +277,9 @@ class Window(Adw.ApplicationWindow):
         self.banner.set_revealed(bool(problem))
         state = st.get("state", "off")
         self.state_row.set_subtitle(GLib.markup_escape_text(hotspot.describe(st)))
-        on = state != "off"
+        on = state not in ("off", "unavailable")
+        if on and st.get("ssid") and not self._busy:
+            self.ssid.set_text(st["ssid"])  # the network as it runs, not a later edit
         self.toggle.set_label("Stop" if on else "Start")
         for css, wanted in (("destructive-action", on), ("suggested-action", not on)):
             (self.toggle.add_css_class if wanted else self.toggle.remove_css_class)(css)
@@ -313,6 +316,9 @@ class Window(Adw.ApplicationWindow):
         device = self._devices[i] if 0 <= i < len(self._devices) else ""
         self._busy = True
         self.toggle.set_sensitive(False)
+        # What starts is what the rows say now: they wait until it has.
+        for row in (self.ssid, self.password, self.band, self.device, self.isolate, self.exit_row):
+            row.set_sensitive(False)
         self.state_row.set_subtitle(
             "stopping…" if going_down else f"starting {e.name if e else ''}…"
         )

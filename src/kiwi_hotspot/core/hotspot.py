@@ -174,6 +174,8 @@ def exit_answers(st: dict) -> bool:
 
 def describe(st: dict) -> str:
     state = st.get("state", "off")
+    if state == "unavailable":
+        return "Unavailable: the hotspot service does not answer"
     if state == "off":
         return "Off" + (f" — last try: {st['error']}" if st.get("error") else "")
     n = int(st.get("clients", 0))
