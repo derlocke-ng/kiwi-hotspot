@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 — 2026-12-22
 
 - New screenshots for Kiwi Apps, from the current window.
 
