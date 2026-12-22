@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New screenshots for Kiwi Apps, from the current window.
+
 ## 0.3.1 — 2026-12-22
 
 - **The window shows the network as it runs:** while it starts, its fields can no
