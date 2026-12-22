@@ -26,3 +26,4 @@ PACKAGES_PACMAN=networkmanager nftables iproute2 iw curl python python-gobject
 PACKAGES_ZYPPER=NetworkManager nftables iproute2 iw curl python3 python3-gobject
 
 INSTALLER=install.sh
+SCREENSHOTS=data/screenshots/1-off.png data/screenshots/2-on-through-tor.png
